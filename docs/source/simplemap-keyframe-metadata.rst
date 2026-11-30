@@ -61,8 +61,9 @@ Versioning
 - Readers check it (``keyframe_metadata_version()`` in C++). A reader that finds a version higher than the one it
   knows should not trust the keys it reads, and warn.
 - A writer that finds a higher version keeps the ``version`` key (never lowers it) and does not change that
-  metadata: the meaning of its own key may have changed too. The C++ helpers refuse such changes, and
-  ``sm-cli join`` keeps the place ids of such keyframes as they are.
+  metadata: the meaning of its own key may have changed too. The C++ helpers refuse such changes (also changing or
+  removing ``version`` itself), and ``sm-cli join`` keeps such keyframes as they are, without reading their place,
+  and warns.
 
 |
 
