@@ -6,6 +6,9 @@ Map tools
 
 MOLA's ``.mm`` metric map format comes with a full ecosystem of CLI tools for
 viewing, converting, filtering, and georeferencing maps.
+Simple-maps (``.simplemap``, the keyframes a map is built from) are handled by
+``sm2mm`` and ``sm-cli``; the per-keyframe facts they carry are described in
+:ref:`simplemap-keyframe-metadata`.
 
 |
 
@@ -53,6 +56,7 @@ Simple-map tools
 
    app_sm2mm
    app_sm-cli
+   simplemap-keyframe-metadata
 
 |
 
