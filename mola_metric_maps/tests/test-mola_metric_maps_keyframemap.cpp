@@ -1719,10 +1719,7 @@ void test_kdtree_serialization_incompatible_index()
   }
 
   // Bump the version field that follows the nanoflann index magic number
-  // ("NLFN", little endian), as if the blob came from another release. Older
-  // nanoflann versions write no such header: then this is a plain round trip.
-#if defined(MRPT_HAS_KDTREE_SAVE_LOAD_INDEX) && defined(NANOFLANN_VERSION) && \
-    NANOFLANN_VERSION >= 0x1A1
+  // ("NLFN", little endian), as if the blob came from another release.
   auto*        data  = reinterpret_cast<uint8_t*>(buf.getRawBufferData());
   const size_t len   = buf.getTotalBytesCount();
   bool         found = false;
@@ -1735,7 +1732,6 @@ void test_kdtree_serialization_incompatible_index()
     }
   }
   ASSERT_(found);
-#endif
   buf.Seek(0);
 
   mola::KeyframePointCloudMap m2;

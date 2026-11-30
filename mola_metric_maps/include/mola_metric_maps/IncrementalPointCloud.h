@@ -19,14 +19,8 @@
 #pragma once
 
 /** \def MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD
- *  Defined by the build system when nanoflann >= 1.10.0 (the version that
- *  introduced the incremental k-d tree index) was available, i.e. when
- *  mola::IncrementalPointCloud is actually functional.
- *
- *  The class is declared, compiled and registered in the class factory either
- *  way, so this header is always usable; without a suitable nanoflann,
- *  *constructing* the map throws an explanatory std::runtime_error instead of
- *  failing earlier with a confusing "no such registered CMetricMap class".
+ *  Always defined by the build system: mola::IncrementalPointCloud and its
+ *  k-d tree index are always available. Kept for code that tests it.
  */
 
 #include <mola_metric_maps/MatchingDistanceProfileCompat.h>
@@ -133,10 +127,6 @@ class IncrementalKDTree;
  * `liveCompactedCopy()` for a plain points map that any other API can query.
  * Generic code holding this map as a `mrpt::maps::CPointsMap` therefore fails
  * loudly rather than silently returning neighbors that do not exist.
- *
- * @note Requires an MRPT providing the opt-out (feature macro
- *       `MRPT_HAS_KDTREE_CAPABLE_DISABLE`). Without it the inherited methods
- *       stay reachable and keep their old, unsupported behavior.
  *
  * @note Thread-safety: all index access is serialized internally, so a mapping
  *       thread and an ICP thread may use the map concurrently through the
@@ -289,12 +279,10 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
       const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
       float max_search_distance, mp2p_icp::MatchedPointWithCovList& outPairings) const override;
 
-#if defined(MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE)
   void nn_search_cov2cov(
       const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
       const mp2p_icp::MatchingDistanceProfile& matchingDistance,
       mp2p_icp::MatchedPointWithCovList&       outPairings) const override;
-#endif
 
   [[nodiscard]] std::size_t point_count() const override;
 

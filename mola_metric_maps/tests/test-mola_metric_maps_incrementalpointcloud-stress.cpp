@@ -469,7 +469,6 @@ void stress_generic_pointsmap_kdtree()
   std::vector<float>  distsSq;
   std::vector<size_t> idxs;
 
-#if defined(MRPT_HAS_KDTREE_CAPABLE_DISABLE)
   bool threw = false;
   try
   {
@@ -482,7 +481,6 @@ void stress_generic_pointsmap_kdtree()
     std::cout << "[stress]   inherited k-d tree correctly refused: " << e.what() << "\n";
   }
   ASSERTMSG_(threw, "the inherited KDTreeCapable index must be disabled on this class");
-#endif
 
   // ...and this is what such a consumer should do instead: a compacted copy is
   // a plain points map, with no holes and a perfectly usable static k-d tree.

@@ -44,16 +44,6 @@ struct Args
 
 void run_bake(const Args& args)
 {
-#if !defined(MRPT_HAS_KDTREE_SAVE_LOAD_INDEX)
-  if (!args.disable && args.kdtrees)
-  {
-    std::cout << "[mm-kf-bake-kdtrees] WARNING: this MRPT build lacks the KD-tree save/load "
-                 "index API; KD-tree baking is a no-op and no KD-tree data will be written "
-                 "(covariance baking, if enabled, is unaffected)."
-              << std::endl;
-  }
-#endif
-
   mp2p_icp::metric_map_t mm = mola::kf_cli::loadMap(args.input, args.plugins, "mm-kf-bake-kdtrees");
 
   const size_t numProcessed = mola::kf_cli::forEachKeyframeMapLayer(

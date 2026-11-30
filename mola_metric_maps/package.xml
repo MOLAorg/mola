@@ -23,7 +23,7 @@
   <depend>mp2p_icp</depend>  <!-- actually, just the mp2p_icp_map library -->
 
   <depend>tbb</depend>
-  <depend>nanoflann_vendor</depend>  <!-- optional: >=1.10 enables mola::IncrementalPointCloud -->
+  <depend>nanoflann_vendor</depend>  <!-- k-d tree index of mola::IncrementalPointCloud -->
 
   <!-- Python bindings (skipped if pybind11 is not found) -->
   <build_depend>pybind11-dev</build_depend>

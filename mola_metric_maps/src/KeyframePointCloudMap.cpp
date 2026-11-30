@@ -18,14 +18,7 @@
  */
 
 #include <mola_metric_maps/KeyframePointCloudMap.h>
-
-#include "cov_diagnostics.h"
-#include "covariance_shape.h"
-#include "view_direction_test.h"
-#if __has_include(<mp2p_icp/pointcloud_field_utils.h>)
 #include <mp2p_icp/pointcloud_field_utils.h>
-#define MOLA_MM_HAS_ROTATE_VIEW_HEADER 1
-#endif
 #include <mrpt/config/CConfigFileBase.h>  // MRPT_LOAD_CONFIG_VAR
 #include <mrpt/core/get_env.h>
 #include <mrpt/img/TColor.h>
@@ -58,6 +51,10 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "cov_diagnostics.h"
+#include "covariance_shape.h"
+#include "view_direction_test.h"
+
 #if defined(MOLA_METRIC_MAPS_USE_TBB)
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
@@ -66,119 +63,8 @@
 #include <atomic>
 #include <type_traits>
 
-// Radius-limited kNN (RKNN), which MRPT exposes as the optional
-// maximum-search-distance argument of kdTreeNClosestPoint3DIdx(), needs
-// nanoflann >= 1.5.1; older versions throw at runtime from that overload.
-// NANOFLANN_VERSION comes in transitively from the MRPT points-map headers
-// above, i.e. it describes exactly the copy MRPT's own templates were built
-// against, which is the one that decides here. (Do NOT include nanoflann
-// directly: see the note at the top of IncrementalKDTree.cpp.)
-//
-// The version varies across ROS distributions, so this cannot be assumed:
-// Ubuntu jammy still ships 1.4.2.
-#if defined(NANOFLANN_VERSION) && NANOFLANN_VERSION >= 0x151
-#define MOLA_MM_HAS_RKNN_SEARCH 1
-#endif
-
-#if defined(MOLA_MM_HAS_ROTATE_VIEW_HEADER)
-// Feature detection for mp2p_icp::rotateViewDirectionFields(): the function
-// was added to an already-existing header (pointcloud_field_utils.h), so
-// __has_include() alone cannot tell an old mp2p_icp_map checkout (header
-// present, function absent) apart from a new one.
-//
-// A plain decltype/void_t probe on the *qualified* name doesn't work: looking
-// up a name that simply does not exist in a fixed, non-dependent namespace is
-// a hard compile error, not a SFINAE-friendly substitution failure (confirmed
-// against mp2p_icp 2.9.0, which lacks the function). A using-directive-based
-// "ADL barrier" doesn't work either: a using-directive only injects the used
-// namespace's members at the *nearest common ancestor* of the directive's
-// own namespace and the used one (here, the global namespace, since
-// mp2p_icp and any namespace we declare are unrelated siblings) -- so a
-// fallback declared in our own namespace is found first and always wins,
-// regardless of whether the real overload exists.
-//
-// What does work: reopening mp2p_icp itself to add a low-priority ellipsis
-// fallback as a genuine member of that same namespace. Now both candidates
-// (real declaration, if any, and our fallback) live in the exact same
-// namespace, so ordinary overload resolution picks the real one whenever
-// it exists (exact match beats the ellipsis conversion), and falls back
-// to ours otherwise -- with no lookup error in either case.
-namespace mp2p_icp
-{
-struct rotate_view_fields_unavailable_tag
-{
-};
-[[maybe_unused]] rotate_view_fields_unavailable_tag rotateViewDirectionFields(...);
-}  // namespace mp2p_icp
-
 namespace
 {
-template <typename Pts, typename Pose>
-constexpr bool mp2p_icp_has_rotate_view_fields()
-{
-  return !std::is_same_v<
-      decltype(mp2p_icp::rotateViewDirectionFields(
-          std::declval<Pts&>(), std::declval<const Pose&>())),
-      mp2p_icp::rotate_view_fields_unavailable_tag>;
-}
-}  // namespace
-#endif
-
-namespace
-{
-// MRPT_TODO: this is the pre-fix, open-coded rotation loop, kept only as a
-// fallback for mp2p_icp_map checkouts older than the one introducing
-// mp2p_icp::rotateViewDirectionFields() (see MOLAorg/mp2p_icp#70). Delete
-// this function (and its call sites below) once the minimum required
-// mp2p_icp_map version provides the helper.
-[[maybe_unused]] void rotateViewDirectionFieldsLegacy(
-    mrpt::maps::CPointsMap& pts, const mrpt::poses::CPose3D& tf)
-{
-  auto* vx = pts.getPointsBufferRef_float_field("view_x");
-  auto* vy = pts.getPointsBufferRef_float_field("view_y");
-  auto* vz = pts.getPointsBufferRef_float_field("view_z");
-
-  if (vx == nullptr || vy == nullptr || vz == nullptr)
-  {
-    // One or more view fields are missing in the destination map even
-    // though the source had all three.
-    // TODO: log a warning here once a logger is available.
-    return;
-  }
-
-  const size_t n = pts.size();
-
-  // TODO: Write an AVX2 version of this rotation loop.
-  for (size_t i = 0; i < n; ++i)
-  {
-    const auto vg = tf.rotateVector({(*vx)[i], (*vy)[i], (*vz)[i]}).cast<float>();
-    (*vx)[i]      = vg.x;
-    (*vy)[i]      = vg.y;
-    (*vz)[i]      = vg.z;
-  }
-}
-
-#if defined(MOLA_MM_HAS_ROTATE_VIEW_HEADER)
-template <typename Pts, typename Pose>
-void rotateViewDirectionFieldsOrFallback(Pts& pts, const Pose& tf)
-{
-  // This dispatch must live in a template so that if constexpr genuinely
-  // discards (without type-checking) the untaken branch: outside of a
-  // template, both branches of "if constexpr" are still fully compiled,
-  // which would try to actually call the ellipsis fallback declared above
-  // when the real helper is absent -- an ill-formed call, since it'd
-  // require copying a non-copyable mrpt::maps::CPointsMap.
-  if constexpr (mp2p_icp_has_rotate_view_fields<Pts, Pose>())
-  {
-    mp2p_icp::rotateViewDirectionFields(pts, tf);
-  }
-  else
-  {
-    rotateViewDirectionFieldsLegacy(pts, tf);
-  }
-}
-#endif
-
 /** The cloud of `obs` in the robot frame. Keyframes keep their points in the
  *  robot frame, while the observation holds them in the sensor frame, so a
  *  transformed copy is returned if the sensor is not at the robot origin. */
@@ -197,11 +83,7 @@ mrpt::maps::CPointsMap::Ptr cloudInRobotFrame(const mrpt::obs::CObservationPoint
 
   // Before MRPT 3.6.0, insertAnotherMap() copies view_{x,y,z} verbatim:
 #if MRPT_VERSION < 0x030600
-#if defined(MOLA_MM_HAS_ROTATE_VIEW_HEADER)
-  rotateViewDirectionFieldsOrFallback(*out, obs.sensorPose);
-#else
-  rotateViewDirectionFieldsLegacy(*out, obs.sensorPose);
-#endif
+  mp2p_icp::rotateViewDirectionFields(*out, obs.sensorPose);
 #endif
   return out;
 }
@@ -322,7 +204,6 @@ void    KeyframePointCloudMap::serializeTo(mrpt::serialization::CArchive& out) c
       // so readers can skip it regardless of the write-time option or MRPT build.
       uint8_t     hasKdTree = 0;
       std::string kdBlob;
-#if defined(MRPT_HAS_KDTREE_SAVE_LOAD_INDEX)
       if (creationOptions.serialize_kdtrees)
       {
         std::ostringstream ss(std::ios::binary);
@@ -332,7 +213,6 @@ void    KeyframePointCloudMap::serializeTo(mrpt::serialization::CArchive& out) c
           hasKdTree = 1;
         }
       }
-#endif
       out.WriteAs<uint8_t>(hasKdTree);
       if (hasKdTree != 0)
       {
@@ -426,7 +306,6 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
             {
               std::string kdBlob;
               in >> kdBlob;
-#if defined(MRPT_HAS_KDTREE_SAVE_LOAD_INDEX)
               std::istringstream ss(kdBlob, std::ios::binary);
               // Install the precomputed index so the first query does not rebuild
               // it. Points were just deserialized above (which marks the tree
@@ -442,7 +321,6 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
                 // a failed load leaves the index outdated, so it is just
                 // rebuilt on the first query.
               }
-#endif
             }
           }
 
@@ -554,7 +432,6 @@ mrpt::math::TBoundingBoxf KeyframePointCloudMap::boundingBox() const
   cached_.boundingBox = mrpt::math::TBoundingBoxf::PlusMinusInfinity();
   for (const auto& [kf_id, kf] : keyframes_)
   {
-#if MRPT_VERSION >= 0x020e0d
     // Use TOrientedBox to correctly transform all 8 corners of the local AABB
     // before computing the global axis-aligned envelope.
     // TBoundingBox::compose() only transforms min/max, which is inaccurate under rotation.
@@ -571,9 +448,6 @@ mrpt::math::TBoundingBoxf KeyframePointCloudMap::boundingBox() const
     obb_pose.z                        = global_center.z;
     cached_.boundingBox               = cached_.boundingBox->unionWith(
                       mrpt::math::TOrientedBoxf(obb_pose, size).getAxisAlignedBox());
-#else
-    cached_.boundingBox = cached_.boundingBox->unionWith(kf.localBoundingBox().compose(kf.pose()));
-#endif
   }
 
   return *cached_.boundingBox;
@@ -937,14 +811,9 @@ void KeyframePointCloudMap::icp_get_prepared_as_global(  // NOLINT
       }
     }
 
-#if MRPT_VERSION >= 0x020f0b  // 2.15.11
     cached_.icp_search_submap->pointcloud()->insertAnotherMap(
         kf_global.get(), mrpt::poses::CPose3D::Identity(), false /*filterOutPointsAtZero*/,
         false /*autoRegisterAllSourceFields*/);
-#else
-    cached_.icp_search_submap->pointcloud()->insertAnotherMap(
-        kf_global.get(), mrpt::poses::CPose3D::Identity());
-#endif
   }
 
   // If no keyframe contributed any points (the selection was empty, or every
@@ -1046,7 +915,6 @@ void KeyframePointCloudMap::nn_search_cov2cov(
       localMap, localMapPose, MatchingDistanceProfile(max_search_distance), outPairings);
 }
 
-#if defined(MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE)
 void KeyframePointCloudMap::nn_search_cov2cov(
     const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
     const mp2p_icp::MatchingDistanceProfile& matchingDistance,
@@ -1054,7 +922,6 @@ void KeyframePointCloudMap::nn_search_cov2cov(
 {
   nn_search_cov2cov_impl(localMap, localMapPose, matchingDistance, outPairings);
 }
-#endif
 
 namespace
 {
@@ -1073,15 +940,7 @@ bool neighborhoodIsFlat(
   std::vector<size_t> k_indices;
   std::vector<float>  k_sq_distances;
   K = std::min(K, pc.size());
-#if defined(MOLA_MM_HAS_RKNN_SEARCH)
   pc.kdTreeNClosestPoint3DIdx(x, y, z, K, k_indices, k_sq_distances, maxDistSqr);
-#else
-  // Same neighbor set as the RKNN search, see computeCovariancesAndDensity():
-  pc.kdTreeNClosestPoint3DIdx(x, y, z, K, k_indices, k_sq_distances);
-  k_indices.resize(static_cast<size_t>(std::distance(
-      k_sq_distances.begin(),
-      std::lower_bound(k_sq_distances.begin(), k_sq_distances.end(), maxDistSqr))));
-#endif
   if (k_indices.size() < minK)
   {
     return false;
@@ -2046,13 +1905,9 @@ mrpt::maps::CPointsMap::Ptr buildSuperKeyframeCloud(
     for (const size_t mIdx : members)
     {
       const auto& g = globals[mIdx];
-#if MRPT_VERSION >= 0x020f0b  // 2.15.11
       mergedGlobal->insertAnotherMap(
           g.get(), mrpt::poses::CPose3D::Identity(), false /*filterOutPointsAtZero*/,
           false /*autoRegisterAllSourceFields*/);
-#else
-      mergedGlobal->insertAnotherMap(g.get(), mrpt::poses::CPose3D::Identity());
-#endif
     }
   }
 
@@ -2061,24 +1916,16 @@ mrpt::maps::CPointsMap::Ptr buildSuperKeyframeCloud(
   const mrpt::poses::CPose3D anchorInv = mrpt::poses::CPose3D::Identity() - anchorPose;
 
   mrpt::maps::CPointsMap::Ptr localCloud = makeCloud();
-#if MRPT_VERSION >= 0x020f0b  // 2.15.11
   localCloud->insertAnotherMap(
       mergedGlobal.get(), anchorInv, false /*filterOutPointsAtZero*/,
       false /*autoRegisterAllSourceFields*/);
-#else
-  localCloud->insertAnotherMap(mergedGlobal.get(), anchorInv);
-#endif
   // Before MRPT 3.6.0, insertAnotherMap copies the (still global-frame) view
   // vectors verbatim: rotate them into the anchor-local frame to satisfy the
   // KF contract. Newer versions rotate them already.
 #if MRPT_VERSION < 0x030600
   if (hasView)
   {
-#if defined(MOLA_MM_HAS_ROTATE_VIEW_HEADER)
-    rotateViewDirectionFieldsOrFallback(*localCloud, anchorInv);
-#else
-    rotateViewDirectionFieldsLegacy(*localCloud, anchorInv);
-#endif
+    mp2p_icp::rotateViewDirectionFields(*localCloud, anchorInv);
   }
 #endif
 
@@ -3004,11 +2851,7 @@ void KeyframePointCloudMap::KeyFrame::updatePointsGlobal() const
 #if MRPT_VERSION < 0x030600
   if (has_view)
   {
-#if defined(MOLA_MM_HAS_ROTATE_VIEW_HEADER)
-    rotateViewDirectionFieldsOrFallback(*pointcloud_global_, pose_);
-#else
-    rotateViewDirectionFieldsLegacy(*pointcloud_global_, pose_);
-#endif
+    mp2p_icp::rotateViewDirectionFields(*pointcloud_global_, pose_);
   }
 #endif
 }
@@ -3078,26 +2921,9 @@ void KeyframePointCloudMap::KeyFrame::computeCovariancesAndDensity() const
         std::vector<size_t> k_indices;
         std::vector<float>  k_sq_distances;
 
-#if defined(MOLA_MM_HAS_RKNN_SEARCH)
         pointcloud_->kdTreeNClosestPoint3DIdx(
             xs[i], ys[i], zs[i], K_CORRESPONDENCES, k_indices, k_sq_distances,
             MAX_DIST_SQR_FOR_COV);
-#else
-    // Equivalent to the RKNN search above: a plain kNN returns its
-    // neighbors sorted by ascending squared distance, so cutting the
-    // result at the first entry that reaches the limit leaves exactly the
-    // ones an RKNN search would have accepted (it keeps distances strictly
-    // below the limit too). The only cost is visiting all K neighbors
-    // before dropping the far ones.
-    pointcloud_->kdTreeNClosestPoint3DIdx(
-        xs[i], ys[i], zs[i], K_CORRESPONDENCES, k_indices, k_sq_distances);
-
-    const auto within_radius = static_cast<size_t>(std::distance(
-        k_sq_distances.begin(),
-        std::lower_bound(k_sq_distances.begin(), k_sq_distances.end(), MAX_DIST_SQR_FOR_COV)));
-    k_indices.resize(within_radius);
-    k_sq_distances.resize(within_radius);
-#endif
 
         // Too few neighbors actually found: a plane/line fit from this few
         // samples is unreliable, so fall back to an isotropic covariance

@@ -233,12 +233,10 @@ class KeyframePointCloudMap : public mrpt::maps::CMetricMap,
       const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
       float max_search_distance, mp2p_icp::MatchedPointWithCovList& outPairings) const override;
 
-#if defined(MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE)
   void nn_search_cov2cov(
       const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
       const mp2p_icp::MatchingDistanceProfile& matchingDistance,
       mp2p_icp::MatchedPointWithCovList&       outPairings) const override;
-#endif
 
   [[nodiscard]] std::size_t point_count() const override;
 

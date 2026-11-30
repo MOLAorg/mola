@@ -195,21 +195,17 @@ IMPLEMENTS_SERIALIZABLE(IncrementalPointCloud, CGenericPointsMap, mola)
 
 namespace
 {
-#if defined(MRPT_HAS_KDTREE_CAPABLE_DISABLE)
 constexpr const char* kInheritedKDTreeOptOutReason =
     "mola::IncrementalPointCloud maintains its own incremental k-d tree over "
     "storage slots that may be tombstoned or blanked, so the static index of "
     "mrpt::math::KDTreeCapable cannot be built over them meaningfully nor "
     "safely. Use the nn_*() methods of mrpt::maps::NearestNeighborsCapable, or "
     "liveCompactedCopy() for a plain points map to query with any other API.";
-#endif
 }  // namespace
 
 void IncrementalPointCloud::disableInheritedKDTree()
 {
-#if defined(MRPT_HAS_KDTREE_CAPABLE_DISABLE)
   kdtree_disable(kInheritedKDTreeOptOutReason);
-#endif
 }
 
 IncrementalPointCloud::IncrementalPointCloud()
@@ -1259,7 +1255,6 @@ void IncrementalPointCloud::nn_search_cov2cov(
       localMap, localMapPose, MatchingDistanceProfile(max_search_distance), outPairings);
 }
 
-#if defined(MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE)
 void IncrementalPointCloud::nn_search_cov2cov(
     const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,
     const mp2p_icp::MatchingDistanceProfile& matchingDistance,
@@ -1267,7 +1262,6 @@ void IncrementalPointCloud::nn_search_cov2cov(
 {
   nn_search_cov2cov_impl(localMap, localMapPose, matchingDistance, outPairings);
 }
-#endif
 
 void IncrementalPointCloud::nn_search_cov2cov_impl(
     const NearestPointWithCovCapable& localMap, const mrpt::poses::CPose3D& localMapPose,

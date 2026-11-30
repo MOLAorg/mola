@@ -24,14 +24,9 @@
 #include <mrpt/core/WorkerThreadsPool.h>
 #include <mrpt/core/initializer.h>
 #include <mrpt/core/pimpl.h>
+#include <mrpt/io/CCompressedOutputStream.h>
 #include <mrpt/obs/CObservation.h>
 #include <mrpt/version.h>  // MRPT_VERSION
-
-#if MRPT_VERSION >= 0x020f07
-#include <mrpt/io/CCompressedOutputStream.h>
-#else
-#include <mrpt/io/CFileGZOutputStream.h>
-#endif
 
 #include <mutex>
 
@@ -103,11 +98,7 @@ class RawDataSourceBase : public mola::ExecutableBase
   mutable std::mutex rdc_mtx_;
 
   /** used to optionally export captured observations to an MRPT rawlog */
-#if MRPT_VERSION >= 0x020f07
   mrpt::io::CCompressedOutputStream export_to_rawlog_out_;
-#else
-  mrpt::io::CFileGZOutputStream export_to_rawlog_out_;
-#endif
 
   mrpt::WorkerThreadsPool worker_pool_export_rawlog_{
       1, mrpt::WorkerThreadsPool::POLICY_FIFO, "worker_pool_export_rawlog"};
