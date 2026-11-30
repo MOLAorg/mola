@@ -92,18 +92,20 @@ reported about half its real speed for 15 s: with GNSS, the estimator rides thro
 2. The dataset
 --------------------------------
 
-This sequence is part of the `Husky UAL LiDAR-Inertial Dataset
-<https://w3.ual.es/~jlblanco/datasets/husky-ual-lidar-inertial-dataset/>`_ (CC BY 4.0 license).
-Download it (a 70 MB zip file) and the tutorial scripts:
+This is sequence ``ual_husky_campus_03`` of the `UAL Husky campus dataset
+<https://huggingface.co/datasets/jlblancoc/ual-husky-campus>`_ (CC BY 4.0 license; see also its
+`web page <https://w3.ual.es/~jlblanco/datasets/husky-ual-lidar-inertial-dataset/>`_).
+Download the subset of its topics used here (a 74 MB zip file) and the tutorial scripts:
 
 .. code-block:: bash
 
-    wget https://ingmec.ual.es/~jlblanco/downloads/dataset-husky-2026-11-16/husky_2026-11-16_campus_wheels_imu_gnss.zip
-    unzip husky_2026-11-16_campus_wheels_imu_gnss.zip
+    BASE=https://huggingface.co/datasets/jlblancoc/ual-husky-campus/resolve/main/tutorials/wheels_imu_gnss_fusion
+    wget $BASE/ual_husky_campus_03_wheels_imu_gnss.zip
+    unzip ual_husky_campus_03_wheels_imu_gnss.zip
     # The tutorial scripts:
     mkdir tutorial && cd tutorial
     for f in run_fusion.sh gnss_outage_relay.py evaluate.py; do
-      wget https://ingmec.ual.es/~jlblanco/downloads/dataset-husky-2026-11-16/tutorial/$f
+      wget $BASE/$f
     done
     chmod +x *.sh *.py
 
@@ -283,7 +285,7 @@ bridge finds the sensor poses:
 
 .. code-block:: bash
 
-    ros2 bag play husky_2026-11-16_campus_wheels_imu_gnss --clock 100 \
+    ros2 bag play ual_husky_campus_03_wheels_imu_gnss --clock 100 \
       --topics /a200_0812/platform/odom /a200_0812/taobotics/imu /a200_0812/ouster/imu \
                /a200_0812/gnss/f9p/weighted /a200_0812/tf_static \
       --remap /a200_0812/tf_static:=/tf_static
