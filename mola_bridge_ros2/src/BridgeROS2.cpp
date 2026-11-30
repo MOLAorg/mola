@@ -56,17 +56,9 @@
 #else
 #define MOLA_ROS2BRIDGE_HAS_RGBD 0
 #endif
+#include <mrpt/ros2bridge/ros_to_mrpt_obs.h>
 #include <mrpt/system/filesystem.h>
 #include <mrpt/topography/conversions.h>
-#include <mrpt/version.h>  // For MRPT_VERSION
-
-#if MRPT_ROS2_BRIDGE_VERSION >= 0x030400
-#include <mrpt/ros2bridge/ros_to_mrpt_obs.h>
-#endif
-
-#if MRPT_VERSION < 0x020f03  // needed by the POINT_FIELD_TIMESTAMP fallback below (mrpt < 2.15.3)
-#include <mrpt/maps/CPointsMapXYZIRT.h>
-#endif
 
 // Other mrpt pkgs:
 #include <mrpt_nav_interfaces/msg/georeferencing_metadata.hpp>
@@ -766,7 +758,6 @@ void BridgeROS2::spinOnce()
   MRPT_END
 }
 
-#if MRPT_ROS2_BRIDGE_VERSION >= 0x030400
 void BridgeROS2::callbackOnPointCloud2(
     const sensor_msgs::msg::PointCloud2& o, const std::string& outSensorLabel,
     const std::optional<mrpt::poses::CPose3D>& fixedSensorPose)
@@ -796,103 +787,6 @@ void BridgeROS2::callbackOnPointCloud2(
   this->sendObservationsToFrontEnds(obs_pc);
   MRPT_END
 }
-#else
-void BridgeROS2::callbackOnPointCloud2(
-    const sensor_msgs::msg::PointCloud2& o, const std::string& outSensorLabel,
-    const std::optional<mrpt::poses::CPose3D>& fixedSensorPose)
-{
-  MRPT_START
-
-  MRPT_LOG_DEBUG_STREAM(
-      "BridgeROS2::callbackOnPointCloud2: received PointCloud2 on topic '"
-      << outSensorLabel << "' with " << o.width * o.height << " points.");
-
-  const ProfilerEntry tle(profiler_, "callbackOnPointCloud2");
-
-  const std::set<std::string> fields = mrpt::ros2bridge::extractFields(o);
-
-  mrpt::maps::CPointsMap::Ptr mapPtr;
-
-  // If we have anything apart of (x,y,z), use the generic cloud with multiple fields:
-  if (fields.size() > 3)
-  {
-    auto p = mrpt::maps::CGenericPointsMap::Create();
-    if (!mrpt::ros2bridge::fromROS(o, *p))
-    {
-      throw std::runtime_error("Error converting ros->mrpt(?)");
-    }
-
-    // Fix timestamps for Livox driver:
-    // It uses doubles for timestamps, but they are actually nanoseconds!
-#if MRPT_VERSION >= 0x020f03  // 2.15.3
-    auto* ts = p->getPointsBufferRef_float_field(mrpt::maps::CPointsMap::POINT_FIELD_TIMESTAMP);
-#elif MRPT_VERSION >= 0x020f00  // 2.15.0
-    auto* ts =
-        p->getPointsBufferRef_float_field(mrpt::maps::CPointsMapXYZIRT::POINT_FIELD_TIMESTAMP);
-#else
-    auto ts = p->getPointsBufferRef_timestamp();
-#endif
-    if (ts != nullptr && !ts->empty())
-    {
-      const auto [minIt, maxIt] = std::minmax_element(ts->begin(), ts->end());
-      const float time_span     = *maxIt - *minIt;
-      if (time_span > 1e5F)
-      {
-        // they must be nanoseconds, convert to seconds:
-        for (auto& t : *ts)
-        {
-          t *= 1e-9F;
-        }
-      }
-    }
-
-    mapPtr = p;
-  }
-  else
-  {
-    auto p = mrpt::maps::CSimplePointsMap::Create();
-    if (!mrpt::ros2bridge::fromROS(o, *p))
-    {
-      throw std::runtime_error("Error converting ros->mrpt(?)");
-    }
-
-    mapPtr = p;
-  }
-
-  auto obs_pc         = mrpt::obs::CObservationPointCloud::Create();
-  obs_pc->timestamp   = mrpt::ros2bridge::fromROS(o.header.stamp);
-  obs_pc->sensorLabel = outSensorLabel;
-  obs_pc->pointcloud  = mapPtr;
-
-  // Sensor pose wrt robot base:
-  if (fixedSensorPose)
-  {
-    // use a fixed, user-provided sensor pose:
-    obs_pc->sensorPose = fixedSensorPose.value();
-  }
-  else
-  {
-    // Get pose from tf:
-    bool ok = waitForTransform(obs_pc->sensorPose, o.header.frame_id, params_.base_link_frame);
-
-    if (!ok)
-    {
-      MRPT_LOG_THROTTLE_ERROR_FMT(
-          5.0,
-          "Could not forward ROS2 observation to MOLA due to timeout "
-          "waiting for /tf transform '%s'->'%s' for timestamp=%f.",
-          params_.base_link_frame.c_str(), o.header.frame_id.c_str(),
-          o.header.stamp.sec + o.header.stamp.nanosec * 1e-9);
-      return;
-    }
-  }
-
-  // send it out:
-  this->sendObservationsToFrontEnds(obs_pc);
-
-  MRPT_END
-}
-#endif
 
 std::optional<mola::TransformTree> BridgeROS2::transform_tree(
     const std::string& root, const std::optional<mrpt::Clock::time_point>& timestamp) const
@@ -1343,11 +1237,7 @@ void BridgeROS2::callbackOnGpsMsg(
   }
 
   auto obs = mrpt::obs::CObservationGPS::Create();
-#if MRPT_ROS2_BRIDGE_VERSION >= 0x030300
   mrpt::ros2bridge::fromROS(o, *obs);
-#else
-  THROW_EXCEPTION("Using gps_msgs requires mrpt_ros_bridge>=3.3.0");
-#endif
 
   obs->timestamp   = mrpt::ros2bridge::fromROS(o.header.stamp);
   obs->sensorPose  = sensorPose;

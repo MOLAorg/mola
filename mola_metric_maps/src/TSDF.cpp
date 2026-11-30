@@ -1076,8 +1076,7 @@ void TSDF::buildSurfaceMesh(mrpt::viz::CSetOfTriangles& mesh) const
 {
   const float minW = static_cast<float>(insertionOptions.min_weight_for_query);
 
-  // Each triangle carries the color: CSetOfTriangles::setColor_u8() recurses
-  // into itself in MRPT 2.x, so it must not be called here.
+  // Each triangle carries the color:
   const auto color = renderOptions.points_color;
 
   // Marching TETRAHEDRA, not cubes: splitting each cell into six tetrahedra

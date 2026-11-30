@@ -35,40 +35,8 @@ if(TBB_FOUND)
 endif()
 
 # mola::IncrementalPointCloud's k-d tree index needs nanoflann's incremental
-# (self-balancing) k-d tree, added in nanoflann 1.10.0. On ROS distributions
-# shipping an older nanoflann the build still succeeds: the class is compiled and
-# registered as usual, and the voxel hash index (the default) keeps working, but
-# the k-d tree factory is replaced by a stub that throws an explanatory error if
-# anything actually tries to instantiate a map with `index_type: KDTree`.
-find_package(nanoflann QUIET)
-if(nanoflann_FOUND AND nanoflann_VERSION VERSION_GREATER_EQUAL 1.10)
-  set(MOLA_HAS_INCREMENTAL_POINT_CLOUD ON)
-  message(STATUS "mola_metric_maps: nanoflann ${nanoflann_VERSION} found, building mola::IncrementalPointCloud")
-else()
-  set(MOLA_HAS_INCREMENTAL_POINT_CLOUD OFF)
-  if(nanoflann_FOUND)
-    set(MOLA_NANOFLANN_FOUND_VERSION "${nanoflann_VERSION}")
-  else()
-    set(MOLA_NANOFLANN_FOUND_VERSION "not found")
-  endif()
-  message(WARNING
-    "mola_metric_maps: nanoflann >=1.10 is required by the k-d tree index of mola::IncrementalPointCloud, "
-    "but the available version is '${MOLA_NANOFLANN_FOUND_VERSION}'. The k-d tree index "
-    "will be built as a stub that throws at runtime (the voxel hash index and "
-    "everything else are unaffected).")
-endif()
-
-# mola::IncrementalPointCloud's k-d tree *baking* (TCreationOptions::serialize_kdtree,
-# the mm-ipc-bake-kdtree CLI tool) additionally needs nanoflann's
-# KDTreeSingleIndexIncrementalAdaptor::saveIndex()/loadIndex(), added in 1.11.0.
-# Without it, everything else in this library works as usual: the option is a
-# no-op on write and a loaded .mm's baked blob (if any) is skipped on read.
-if(MOLA_HAS_INCREMENTAL_POINT_CLOUD AND nanoflann_VERSION VERSION_GREATER_EQUAL 1.11)
-  set(MOLA_HAS_INCREMENTAL_POINT_CLOUD_KDTREE_BAKE ON)
-  message(STATUS "mola_metric_maps: nanoflann ${nanoflann_VERSION} >= 1.11, enabling IncrementalPointCloud k-d tree baking")
-else()
-  set(MOLA_HAS_INCREMENTAL_POINT_CLOUD_KDTREE_BAKE OFF)
-endif()
+# (self-balancing) k-d tree, added in nanoflann 1.10.0.
+find_package(nanoflann REQUIRED)
 
 # 3rdparty deps:
 add_subdirectory(3rdparty)
@@ -101,20 +69,15 @@ set(LIB_PUBLIC_HDRS
   include/mola_metric_maps/ViewDirectionFilter.h
 )
 
-# The map class and its voxel hash index are always built (the latter does not
-# need nanoflann); only the k-d tree backend is conditional (see the nanoflann
-# version check above).
-list(APPEND LIB_SRCS src/IncrementalPointCloud.cpp src/VoxelHashIndex.cpp)
+list(APPEND LIB_SRCS
+  src/IncrementalKDTree.cpp
+  src/IncrementalPointCloud.cpp
+  src/VoxelHashIndex.cpp
+)
 list(APPEND LIB_PUBLIC_HDRS
   include/mola_metric_maps/IncrementalPointCloud.h
   include/mola_metric_maps/PointIndexType.h
 )
-
-if(MOLA_HAS_INCREMENTAL_POINT_CLOUD)
-  list(APPEND LIB_SRCS src/IncrementalKDTree.cpp)
-else()
-  list(APPEND LIB_SRCS src/IncrementalKDTree_stub.cpp)
-endif()
 
 mola_add_library(
   TARGET ${PROJECT_NAME}
@@ -146,42 +109,43 @@ if (TBB_FOUND AND MOLA_METRIC_MAPS_USE_TBB)
   endif()
 endif()
 
-if(MOLA_HAS_INCREMENTAL_POINT_CLOUD)
+# Public feature macro, always defined now, kept for code that still tests it:
+target_compile_definitions(${PROJECT_NAME}
+  PUBLIC MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD)
+
+# mola::IncrementalPointCloud's k-d tree *baking* (TCreationOptions::serialize_kdtree,
+# the mm-ipc-bake-kdtree CLI tool) needs nanoflann's
+# KDTreeSingleIndexIncrementalAdaptor::saveIndex()/loadIndex(), added in 1.11.0.
+# Every ROS distribution ships it, but the PyPI wheel builds against the older
+# nanoflann embedded in the mrpt3 wheel. Without it, the option is a no-op on
+# write and a loaded .mm's baked blob (if any) is skipped on read.
+if(nanoflann_VERSION VERSION_GREATER_EQUAL 1.11)
   target_compile_definitions(${PROJECT_NAME}
-    PUBLIC MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD)
-
-  if(MOLA_HAS_INCREMENTAL_POINT_CLOUD_KDTREE_BAKE)
-    target_compile_definitions(${PROJECT_NAME}
-      PUBLIC MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE)
-  endif()
-
-  # nanoflann is deliberately NOT linked as a target, and its header is NOT
-  # reached through the include path at all: src/IncrementalKDTree.cpp includes
-  # it by ABSOLUTE path via the macro below.
-  #
-  # The reason is that MRPT ships (and its binaries are built against) its own,
-  # usually older, bundled copy of the very same "nanoflann.hpp", exported as an
-  # -isystem directory. Adding the right directory as "-I" does not help: when a
-  # directory appears both as -I and as -isystem, GCC drops the -I entry and
-  # keeps the system one, so MRPT's copy would still win. An absolute path
-  # removes the ambiguity entirely, and keeps the header out of every other
-  # translation unit of this library.
-  get_target_property(MOLA_NANOFLANN_INCLUDE_DIRS nanoflann::nanoflann INTERFACE_INCLUDE_DIRECTORIES)
-  find_file(MOLA_NANOFLANN_HEADER nanoflann.hpp
-    PATHS ${MOLA_NANOFLANN_INCLUDE_DIRS}
-    NO_DEFAULT_PATH
-  )
-  if(NOT MOLA_NANOFLANN_HEADER)
-    message(FATAL_ERROR "nanoflann >=1.10 was found, but its nanoflann.hpp could not be located in '${MOLA_NANOFLANN_INCLUDE_DIRS}'")
-  endif()
-
-  set_source_files_properties(src/IncrementalKDTree.cpp
-    PROPERTIES COMPILE_DEFINITIONS "MOLA_NANOFLANN_HEADER=\"${MOLA_NANOFLANN_HEADER}\"")
-else()
-  # So the stub can name the version actually found in its error message:
-  set_source_files_properties(src/IncrementalKDTree_stub.cpp
-    PROPERTIES COMPILE_DEFINITIONS "MOLA_NANOFLANN_FOUND_VERSION=\"${MOLA_NANOFLANN_FOUND_VERSION}\"")
+    PUBLIC MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE)
 endif()
+
+# nanoflann is deliberately NOT linked as a target, and its header is NOT
+# reached through the include path at all: src/IncrementalKDTree.cpp includes
+# it by ABSOLUTE path via the macro below.
+#
+# The reason is that MRPT ships (and its binaries are built against) its own,
+# usually older, bundled copy of the very same "nanoflann.hpp", exported as an
+# -isystem directory. Adding the right directory as "-I" does not help: when a
+# directory appears both as -I and as -isystem, GCC drops the -I entry and
+# keeps the system one, so MRPT's copy would still win. An absolute path
+# removes the ambiguity entirely, and keeps the header out of every other
+# translation unit of this library.
+get_target_property(MOLA_NANOFLANN_INCLUDE_DIRS nanoflann::nanoflann INTERFACE_INCLUDE_DIRECTORIES)
+find_file(MOLA_NANOFLANN_HEADER nanoflann.hpp
+  PATHS ${MOLA_NANOFLANN_INCLUDE_DIRS}
+  NO_DEFAULT_PATH
+)
+if(NOT MOLA_NANOFLANN_HEADER)
+  message(FATAL_ERROR "nanoflann was found, but its nanoflann.hpp could not be located in '${MOLA_NANOFLANN_INCLUDE_DIRS}'")
+endif()
+
+set_source_files_properties(src/IncrementalKDTree.cpp
+  PROPERTIES COMPILE_DEFINITIONS "MOLA_NANOFLANN_HEADER=\"${MOLA_NANOFLANN_HEADER}\"")
 
 # -----------------------
 # define apps:

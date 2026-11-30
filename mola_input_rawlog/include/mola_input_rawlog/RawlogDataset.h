@@ -25,12 +25,8 @@
 #include <mrpt/serialization/CArchive.h>
 
 //
-#include <mrpt/version.h>  // MRPT_VERSION
-#if MRPT_VERSION >= 0x020f07
 #include <mrpt/io/CCompressedInputStream.h>
-#else
-#include <mrpt/io/CFileGZInputStream.h>
-#endif
+#include <mrpt/version.h>  // MRPT_VERSION
 
 namespace mola
 {
@@ -108,14 +104,10 @@ class RawlogDataset : public RawDataSourceBase, public OfflineDatasetSource, pub
   void initialize_rds(const Yaml& cfg) override;
 
  private:
-  std::string        rawlog_filename_;
-  mrpt::obs::CRawlog rawlog_entire_;  //!< if read_all_first_=true
-  size_t             rawlog_next_idx_ = 0;
-#if MRPT_VERSION >= 0x020f07
+  std::string                      rawlog_filename_;
+  mrpt::obs::CRawlog               rawlog_entire_;  //!< if read_all_first_=true
+  size_t                           rawlog_next_idx_ = 0;
   mrpt::io::CCompressedInputStream rawlog_in_;
-#else
-  mrpt::io::CFileGZInputStream rawlog_in_;
-#endif
 
   mrpt::Clock::time_point rawlog_begin_time_{INVALID_TIMESTAMP};
   bool                    read_all_first_ = true;

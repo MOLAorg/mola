@@ -84,10 +84,7 @@ mola_add_library(
     mrpt_libros_bridge
 )
 
-# Same for mrpt_libros_bridge
-mola_version_to_hexadecimal(mrpt_libros_bridge_VERSION_HEX ${mrpt_libros_bridge_VERSION})
-target_compile_definitions(${PROJECT_NAME} PRIVATE MRPT_ROS2_BRIDGE_VERSION=${mrpt_libros_bridge_VERSION_HEX})
-message(STATUS "Found: mrpt_libros_bridge_VERSION: ${mrpt_libros_bridge_VERSION} (${mrpt_libros_bridge_VERSION_HEX})")
+message(STATUS "Found: mrpt_libros_bridge_VERSION: ${mrpt_libros_bridge_VERSION}")
 
 if (gps_msgs_FOUND)
   target_compile_definitions(${PROJECT_NAME} PRIVATE HAS_GPS_MSGS)

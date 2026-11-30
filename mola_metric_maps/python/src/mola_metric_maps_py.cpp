@@ -32,15 +32,9 @@ void init_occgrid(py::module_& m);
 
 namespace
 {
-// Optional features, which depend on the nanoflann version found at build time:
-constexpr bool has_incremental_kdtree()
-{
-#if defined(MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD)
-  return true;
-#else
-  return false;
-#endif
-}
+// The k-d tree index is always available (kept for scripts that test it).
+// Baking it depends on the nanoflann version found at build time:
+constexpr bool has_incremental_kdtree() { return true; }
 
 constexpr bool has_incremental_kdtree_bake()
 {

@@ -475,17 +475,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   methods now throw `std::logic_error` pointing at the `nn_*()` API or at
   `liveCompactedCopy()`, so generic code holding the map as a `CPointsMap`
   (mp2p_icp's `FilterSOR`/`FilterVoxelSOR`, icp_bench's map-quality metric)
-  fails loudly instead of silently matching against holes. Gated on
-  `MRPT_HAS_KDTREE_CAPABLE_DISABLE`; without it those methods keep their old,
-  unsupported behavior.
-  Requires nanoflann >= 1.10.0. On distributions shipping an older one the build
-  still succeeds, with a CMake warning: the class is compiled and registered as
-  usual, but `src/IncrementalKDTree_stub.cpp` replaces the k-d tree factory with
-  one that throws an explanatory `std::runtime_error` naming the version found,
-  so a YAML asking for the class fails with that instead of MRPT's generic "no
-  such registered CMetricMap class". `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD`
-  is defined (PUBLIC) only when the feature is functional; the header is always
-  usable either way.
+  fails loudly instead of silently matching against holes.
+  Requires nanoflann >= 1.10.0. `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` is
+  always defined (PUBLIC), for code that still tests it.
   `TCreationOptions::serialize_kdtree` (default `false`): bakes the incremental
   k-d tree index into the `.mm` on save, so it does not have to be rebuilt (an
   O(N log N) bulk build) on load. Unlike `KeyframePointCloudMap`'s baked static
@@ -542,12 +534,7 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   every cell plane in the same search window, for matchers that combine candidates
   rather than select one (`mp2p_icp::Matcher_NDT_Blend`). Both walk the voxels
   through the shared `visitPt2PlSearchCells()` helper, so they can never disagree
-  about which cells a query examines. `nn_visit_pt2pl_candidates()`'s declaration
-  and definition are guarded by `#if defined(MP2P_ICP_HAS_NN_VISIT_PT2PL_CANDIDATES)`
-  (a self-describing macro `mp2p_icp` defines in `NearestPlaneCapable.h` once the
-  method exists there): the ROS binary repos still ship an older mp2p_icp without
-  it, and `NearestPlaneCapable`'s default implementation (best-candidate only)
-  keeps `NDT` usable there.
+  about which cells a query examines.
 - `mola::OptionsCapable` (`include/mola_metric_maps/OptionsCapable.h`): mixin interface
   implemented by `NDT`, `HashedVoxelPointCloud`, `SparseVoxelPointCloud`, `SparseTreesPointCloud`,
   and `KeyframePointCloudMap` (i.e. all map classes defined in this library; basic `mrpt::maps`
@@ -576,13 +563,8 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   `MOLA_METRIC_MAPS_USE_TBB`, falling back to a serial loop when TBB is absent).
 - `KeyframePointCloudMap::TCreationOptions::max_distance_for_cov` bounds the per-point
   covariance neighborhood, which maps onto nanoflann's radius-limited kNN (RKNN) via the
-  optional max-distance argument of MRPT's `kdTreeNClosestPoint3DIdx()`. That overload
-  throws at runtime on nanoflann < 1.5.1 (still the case on Ubuntu jammy / Humble), so
-  `computeCovariancesAndDensity()` guards it with `MOLA_MM_HAS_RKNN_SEARCH`
-  (`NANOFLANN_VERSION >= 0x151`) and otherwise runs a plain kNN truncated at the same
-  radius, which yields exactly the same neighbor set since results come back sorted.
-  The `NANOFLANN_VERSION` that decides is the one MRPT's own templates were built
-  against, picked up transitively from the MRPT headers: do not include nanoflann there.
+  optional max-distance argument of MRPT's `kdTreeNClosestPoint3DIdx()`. Do not include
+  nanoflann there: MRPT's own templates decide which copy is used.
 - `KeyframePointCloudMap::TCreationOptions::approximate_cov` (default `false`): for
   `nn_search_cov2cov()` (used by `mp2p_icp::Matcher_Cov2Cov`, i.e. GICP-style pipelines).
   When `true`, `icp_get_prepared_as_global()` skips assembling the merged, multi-keyframe
@@ -615,8 +597,7 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   - **KD-trees** (`serialize_kdtrees` creationOption, default false): each keyframe's
     per-cloud 3D KD-tree index (on the *local*-frame cloud). Requires the MRPT KD-tree
     save/load index API (`mrpt::math::KDTreeCapable::kdtree_save_index_3D()` /
-    `kdtree_load_index_3D()`, feature-detected via the `MRPT_HAS_KDTREE_SAVE_LOAD_INDEX`
-    macro); when absent the option is a no-op on write and the reader skips any stored blob.
+    `kdtree_load_index_3D()`).
     On the 5-super-KF outdoor map above (9.4M points), baking adds ~58 MB. This is the same
     local index the `approximate_cov` path now queries directly (see above), so baking finally
     accelerates the localization hot path, not just startup.
@@ -719,11 +700,8 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT` | `interfaces/SharedKeyframeMap.h` | `keyframe_map_snapshot()`: read access to the keyframes of a central map and their current poses (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA` | `interfaces/SharedKeyframeMap.h` | `set_keyframe_metadata()`: per-keyframe metadata entries the central map saves with its keyframes (optional: default returns false) |
-| `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` | CMake (PUBLIC) | `IncrementalPointCloud` is functional (nanoflann >= 1.10) |
+| `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` | CMake (PUBLIC) | `IncrementalPointCloud` is functional (always defined now) |
 | `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE` | CMake (PUBLIC) | incremental k-d tree save/load (nanoflann >= 1.11) |
-| `MOLA_MM_HAS_RKNN_SEARCH` | `mola_metric_maps` sources | MRPT's radius-limited kNN overload is usable (nanoflann >= 1.5.1) |
-| `MRPT_HAS_KDTREE_CAPABLE_DISABLE` | `mrpt/math/KDTreeCapable.h` | MRPT's `kdtree_disable()` opt-out exists, used by `IncrementalPointCloud` |
-| `MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE`, `MP2P_ICP_HAS_NN_VISIT_PT2PL_CANDIDATES` | `mp2p_icp` headers | the mp2p_icp side of an API that the ROS binary repos may not ship yet |
 
 ---
 
@@ -761,7 +739,7 @@ colcon build --symlink-install
 |------------|---------|
 | **MRPT** (3.x) | Core robotics toolkit: poses, observations, maps, OpenGL GUI, serialization. Released in rosdistro as `mrpt3`; MRPT 2.x is not supported. APIs newer than the MRPT 3 of every distro are compile-time detected (see "Compatibility gates") |
 | **mp2p_icp** | Point cloud ICP registration (matchers/solvers consumed by `mola_metric_maps`, and by relocalization) |
-| **nanoflann** (`nanoflann_vendor`) | k-d trees for `IncrementalPointCloud` / `KeyframePointCloudMap`; version-gated features |
+| **nanoflann** (`nanoflann_vendor`) | k-d trees for `IncrementalPointCloud` / `KeyframePointCloudMap` (>= 1.10; >= 1.11 to bake the incremental one) |
 | **TBB** | Intel Threading Building Blocks for parallelism (optional) |
 | **glfw3** | Windowing for `mola_viz_imgui` (Dear ImGui and ImPlot are vendored in `3rdparty/`) |
 | **OpenCV** | Not used with MRPT 3, which decodes images itself. `mola_input_rosbag2` needs MRPT >= 3.3.0 and `mrpt_libros_bridge` >= 4.1.0 for that, not `cv_bridge`. Only `mola_input_video`'s live camera mode needs an MRPT built with OpenCV |
@@ -919,16 +897,8 @@ MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versi
 
 | Gate | Used in | Provided by | First version | Added | In all active distros |
 |---|---|---|---|---|---|
-| `MRPT_VERSION` tests against 2.x (`>= 0x020e0d`, `0x020f00`, `0x020f03`, `0x020f07`, `0x020f0b`; `< 0x020f03`) | `RawDataSourceBase.h` (mola_kernel), `RawlogDataset.h`, `KeyframePointCloudMap.cpp`, `BridgeROS2.cpp` | MRPT | 2.14.13 to 2.15.11 | 2025-10-07 | yes: ready to remove (MRPT 3 is required) |
-| `MRPT_HAS_KDTREE_SAVE_LOAD_INDEX` | `KeyframePointCloudMap.cpp`, `apps/mm-kf-bake-kdtrees`, `test-mola_metric_maps_keyframemap.cpp` | MRPT | 3.1.0 | 2026-07-02 | yes: ready to remove |
-| `MRPT_HAS_KDTREE_CAPABLE_DISABLE` | `IncrementalPointCloud.cpp`, `test-mola_metric_maps_incrementalpointcloud-stress.cpp` | MRPT | 3.3.0 | 2026-09-18 | yes: ready to remove |
 | `MRPT_IMGUI_HAS_BACKGROUND_SCENE_VIEW` | `mola_viz_imgui/src/MolaVizImGuiCore.cpp` | MRPT | 3.5.0 | 2026-10-06 | no: lyrical (3.3.1) |
 | `MRPT_HAS_METRIC_MAP_POINTS_VIEW` | `mola_metric_maps`: `TSDF.h`, `NDT.h`, `HashedVoxelPointCloud.h`, `KeyframePointCloudMap.h`, tests | MRPT | 3.5.3 | 2026-10-16 | no: lyrical (3.3.1) |
 | `MRPT_VERSION < 0x030600` | `IncrementalPointCloud.cpp`, `KeyframePointCloudMap.cpp` | MRPT | 3.6.0 | 2026-10-31 | no: lyrical (3.3.1) |
-| `MRPT_ROS2_BRIDGE_VERSION >= 0x030300`, `>= 0x030400` | `mola_bridge_ros2/src/BridgeROS2.cpp` | mrpt_libros_bridge | 3.3.0, 3.4.0 | 2026-02-12 | yes: ready to remove |
+| nanoflann >= 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann | 1.11.0 | 2026-07-25 | no: every ROS distro ships it, but the mrpt3 PyPI wheel embeds nanoflann 1.10.1 |
 | `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | unreleased (after 4.2.0) | 2026-11-23 | no: not released yet |
-| `__has_include(<mp2p_icp/MatchingDistanceProfile.h>)`, `MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE` | `MatchingDistanceProfileCompat.h`, `IncrementalPointCloud.{h,cpp}`, `KeyframePointCloudMap.{h,cpp}` | mp2p_icp | 2.13.0 | 2026-08-11 | yes: ready to remove |
-| `__has_include(<mp2p_icp/pointcloud_field_utils.h>)` and the `rotateViewDirectionFields()` probe (`MOLA_MM_HAS_ROTATE_VIEW_HEADER`) | `KeyframePointCloudMap.cpp` | mp2p_icp | 2.11.0 | 2026-06-18 | yes: ready to remove |
-| `MP2P_ICP_HAS_NN_VISIT_PT2PL_CANDIDATES` | `NDT.{h,cpp}` | mp2p_icp | 2.13.1 | 2026-08-22 | yes: ready to remove |
-| nanoflann >= 1.10 / 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` and `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree{,_stub}.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann_vendor | 1.10.0, 1.11.0 | 2026-07-25 | yes: ready to remove (the two macros are public) |
-| `NANOFLANN_VERSION >= 0x151` (`MOLA_MM_HAS_RKNN_SEARCH`), `>= 0x1A1` | `KeyframePointCloudMap.cpp`, `test-mola_metric_maps_keyframemap.cpp` | nanoflann_vendor (through MRPT) | 1.5.1 | 2026-08-08 | yes: ready to remove |
