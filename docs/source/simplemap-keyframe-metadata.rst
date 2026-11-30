@@ -267,7 +267,8 @@ was. Later values replace earlier ones, and a null value withdraws the value thi
   and also whenever it stops for any other reason (an error, shutdown).
 - At the end of the run, before saving, the mapper waits until every registered key got its last values, or until
   no write came for its ``keyframe_metadata_timeout`` parameter (30 s by default; every write restarts it, 0 means
-  no wait); then it saves the values it has, and warns. It does not wait if it saves no simple-map.
+  no wait); then it saves the values it has (after a timeout, with a warning that names the keys without last
+  values). It does not wait if it saves no simple-map.
 - The call returns ``false``, and stores nothing, if the map keeps no keyframe metadata (the default of the
   interface), is not ready yet, the key is not valid (empty, not made of letters, digits and ``_``, or
   ``version``), an id is not a keyframe of the map, or the mapper has already started saving at the end of the
