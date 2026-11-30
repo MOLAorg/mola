@@ -66,7 +66,10 @@ Rules
 ------
 **Ownership of keys.** Each top-level key belongs to one producer, the only tool that writes or changes it.
 Existing keys keep their names. A new producer picks a new, descriptive ``snake_case`` key, and adds it to the
-table below.
+table below. Two exceptions, both for ``place``: it has two kinds of producers that compute it the same way
+(``sm-cli partition`` for a whole map, and live place-partition modules through the mapper), and the last one that
+partitions a map replaces it; and ``sm-cli join`` renumbers its ``id`` (see below), the only change a tool other
+than a producer makes to a key.
 
 **Keep what you do not know.** Every tool that rewrites a keyframe (to add its own key, to move its pose, to copy
 it into another map...) keeps all the keys it does not own, as they are. The C++ helpers below go further and keep
@@ -194,5 +197,7 @@ write a whole partition into a map and read it back.
 
 Inside a running MOLA system, modules give per-keyframe values to the central map with
 ``mola::SharedKeyframeMap::set_keyframe_metadata(key, {keyframe_id: value}, lastValues)``: the mapper merges them
-into each keyframe's comment when it saves the simple-map, and at the end of the run waits for the writers' last
-values.
+into each keyframe's comment when it saves the simple-map. It returns ``false`` when the map keeps no keyframe
+metadata (the default of the interface), and when the map was already saved: a writer must check it. At the end of
+the run, the mapper waits for every key written so far to get its last values (``lastValues = true``), but only up
+to its ``keyframe_metadata_timeout`` parameter (30 s by default); after that it warns and saves the values it has.
