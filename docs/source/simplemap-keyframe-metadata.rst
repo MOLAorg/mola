@@ -191,31 +191,32 @@ versions can guard the include with ``__has_include`` and the code with the macr
         {
             continue;
         }
-        // Read: the YAML map, or nothing if the keyframe has no metadata
-        const auto md = mp2p_icp::get_keyframe_metadata(*kf.sf);
-        if (md && mp2p_icp::keyframe_metadata_version(*md) != 1)
-        {
-            continue;  // a newer format: neither read nor changed here
-        }
-        if (md && md->has("place"))
-        {
-            const auto placeId = (*md)["place"]["id"].as<uint32_t>();
-            std::cout << "place " << placeId << "\n";
-        }
-
-        // Write a key of your own on a copy of the keyframe's sensory frame
-        // (other maps may share it); the other entries are kept.
-        mrpt::containers::yaml value = mrpt::containers::yaml::Map();
-        value["score"]                = 0.8;
-        auto sf = std::make_shared<mrpt::obs::CSensoryFrame>(*kf.sf);
         try
         {
+            // Read: the YAML map, or nothing if the keyframe has no metadata
+            const auto md = mp2p_icp::get_keyframe_metadata(*kf.sf);
+            if (md && mp2p_icp::keyframe_metadata_version(*md) != 1)
+            {
+                continue;  // a newer format: neither read nor changed here
+            }
+            if (md && md->has("place"))
+            {
+                const auto placeId = (*md)["place"]["id"].as<uint32_t>();
+                std::cout << "place " << placeId << "\n";
+            }
+
+            // Write a key of your own on a copy of the keyframe's sensory frame
+            // (other maps may share it); the other entries are kept.
+            mrpt::containers::yaml value = mrpt::containers::yaml::Map();
+            value["score"]                = 0.8;
+            auto sf = std::make_shared<mrpt::obs::CSensoryFrame>(*kf.sf);
             mp2p_icp::set_keyframe_metadata(*sf, "mytool_score", value);
             kf.sf = sf;
         }
         catch (const std::exception& e)
         {
-            // E.g. a comment that is not a YAML map: that keyframe is left as it was
+            // A malformed entry, or a comment that is not a YAML map: that
+            // keyframe is left as it was
             std::cerr << "Keyframe not changed: " << e.what() << "\n";
         }
     }
@@ -259,7 +260,8 @@ it saves the simple-map into each keyframe's comment; a key the keyframe's front
 was. Later values replace earlier ones, and a null value withdraws the value this call set for that keyframe.
 
 - **Register the key early**: a call with no values and ``lastValues = false`` as soon as the module finds the map,
-  before the map becomes final.
+  before the map becomes final. The mapper waits only for keys registered before it starts saving, and refuses
+  every call from then on (``false``), so a writer that registers late loses its values.
 - **Send** ``lastValues = true`` when the module will send nothing more for that key: once its values are final
   (after it sees ``KeyframeMapSnapshot::is_final`` if they depend on the final poses, or at once if they do not),
   and also whenever it stops for any other reason (an error, shutdown).
