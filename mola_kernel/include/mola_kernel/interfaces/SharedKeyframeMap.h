@@ -193,8 +193,9 @@ class SharedKeyframeMap
    *    depend on the final poses), and also whenever it stops for any other
    *    reason (an error, shutdown).
    *  - Before saving, the map waits until every registered key got its last
-   *    values, up to a timeout that every write extends. A key first written
-   *    after the map was saved is not saved.
+   *    values, up to a timeout that every write extends. It waits only for
+   *    keys registered before it starts saving, and refuses every call from
+   *    then on: a writer that registers late loses its values.
    *
    *  Thread-safe. \return false, and nothing is stored, if the map does not
    *  keep keyframe metadata (the default), is not ready yet, the key is not
