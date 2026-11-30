@@ -18,12 +18,14 @@
  */
 #pragma once
 
+#include <mrpt/containers/yaml.h>
 #include <mrpt/core/Clock.h>
 #include <mrpt/obs/CSensoryFrame.h>
 #include <mrpt/poses/CPose3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -32,6 +34,10 @@
  *  keyframe_map_snapshot(): read access to the keyframes of the central map
  *  and their current pose estimates. */
 #define MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT 1
+
+/** Feature macro: when defined, SharedKeyframeMap offers the optional
+ *  set_keyframe_metadata() (default: not supported). */
+#define MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA 1
 
 namespace mola
 {
@@ -112,7 +118,8 @@ class SharedKeyframeMap
    */
   virtual std::optional<KeyFrameID> requestInsertKeyframe(const KeyframeInsertRequest& req) = 0;
 
-  /** @name Optional read access (default implementations: not available)
+  /** @name Optional read access and keyframe metadata (default implementations:
+   *  not available)
    * @{ */
 
   /** The keyframes of the central map with their current pose estimates. */
@@ -141,7 +148,9 @@ class SharedKeyframeMap
     std::vector<mrpt::obs::CSensoryFrame> observations;
 
     /** True once the map will not change any more (e.g. after the end-of-run
-     *  passes of a mapper): no new keyframes and no new pose estimates. */
+     *  passes of a mapper): no new keyframes and no new pose estimates. The
+     *  map is saved after this, so keyframe metadata written once it is seen
+     *  is still saved (see set_keyframe_metadata()). */
     bool is_final = false;
 
     /** File the map is (or will be) saved to, if any, so annotations can be
@@ -158,6 +167,28 @@ class SharedKeyframeMap
       [[maybe_unused]] KeyFrameID firstId) const
   {
     return std::nullopt;
+  }
+
+  /** Sets the top-level `key` of the metadata of some keyframes, by id: the
+   *  per-keyframe YAML map stored in the simple-map (see "MOLA keyframe
+   *  metadata" in the docs). The map writes it into each keyframe's metadata
+   *  comment when it saves the keyframes, next to what is there already. A
+   *  null value removes the key from that keyframe. Later values replace
+   *  earlier ones: only those current at saving time are written.
+   *
+   *  A writer whose values depend on the final map passes `lastValues = true`
+   *  (with its last changes, maybe none) once it has seen
+   *  KeyframeMapSnapshot::is_final. At the end of the run, before saving, the
+   *  map waits (up to a timeout) for that from every key written before.
+   *
+   *  Thread-safe. \return false if the map does not keep keyframe metadata
+   *  (the default). */
+  virtual bool set_keyframe_metadata(
+      [[maybe_unused]] const std::string&                                  key,
+      [[maybe_unused]] const std::map<KeyFrameID, mrpt::containers::yaml>& values,
+      [[maybe_unused]] bool                                                lastValues)
+  {
+    return false;
   }
 
   /** @} */

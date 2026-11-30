@@ -22,7 +22,9 @@
 #include <mrpt/obs/CObservationComment.h>
 
 #include <iostream>
+#include <map>
 #include <mutex>
+#include <set>
 #include <vector>
 
 namespace
@@ -77,10 +79,34 @@ class SinkWithSnapshot : public mola::SharedKeyframeMap
     return s;
   }
 
- private:
-  mutable std::mutex                 mtx_;
-  std::vector<KeyframeInsertRequest> kfs_;
-  std::uint64_t                      revision_ = 0;
+  bool set_keyframe_metadata(
+      const std::string& key, const std::map<KeyFrameID, mrpt::containers::yaml>& values,
+      bool lastValues) override
+  {
+    std::lock_guard<std::mutex> lck(mtx_);
+    for (const auto& [id, v] : values)
+    {
+      if (v.isNullNode())
+      {
+        metadata_[id].erase(key);
+      }
+      else
+      {
+        metadata_[id][key] = v;
+      }
+    }
+    if (lastValues)
+    {
+      last_.insert(key);
+    }
+    return true;
+  }
+
+  mutable std::mutex                                                  mtx_;
+  std::vector<KeyframeInsertRequest>                                  kfs_;
+  std::uint64_t                                                       revision_ = 0;
+  std::map<KeyFrameID, std::map<std::string, mrpt::containers::yaml>> metadata_;
+  std::set<std::string>                                               last_;
 };
 
 mola::SharedKeyframeMap::KeyframeInsertRequest request(double x, double t)
@@ -97,8 +123,26 @@ mola::SharedKeyframeMap::KeyframeInsertRequest request(double x, double t)
 
 void test_default_has_no_snapshot()
 {
-  const SinkOnly sink;
+  SinkOnly sink;
   ASSERT_(!sink.keyframe_map_snapshot(0).has_value());
+  ASSERT_(!sink.set_keyframe_metadata("place", {{0, mrpt::containers::yaml(1)}}, false));
+}
+
+void test_metadata()
+{
+  SinkWithSnapshot         sink;
+  mola::SharedKeyframeMap& asInterface = sink;
+  ASSERT_(asInterface.set_keyframe_metadata(
+      "place", {{0, mrpt::containers::yaml(1)}, {1, mrpt::containers::yaml(2)}}, false));
+  // Later values replace earlier ones, and a null one removes the key:
+  ASSERT_(asInterface.set_keyframe_metadata(
+      "place", {{0, mrpt::containers::yaml(5)}, {1, mrpt::containers::yaml()}}, false));
+  ASSERT_EQUAL_(sink.metadata_.at(0).at("place").as<int>(), 5);
+  ASSERT_EQUAL_(sink.metadata_.at(1).count("place"), 0UL);
+  ASSERT_(sink.last_.empty());
+  // The end of a writer, with no new values:
+  ASSERT_(asInterface.set_keyframe_metadata("place", {}, true));
+  ASSERT_EQUAL_(sink.last_.count("place"), 1UL);
 }
 
 void test_snapshot()
@@ -144,6 +188,7 @@ int main()
   {
     test_default_has_no_snapshot();
     test_snapshot();
+    test_metadata();
     std::cout << "All tests passed.\n";
     return 0;
   }
