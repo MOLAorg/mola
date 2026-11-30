@@ -192,13 +192,15 @@ versions can guard the include with ``__has_include`` and the code with the macr
             continue;
         }
         // Read: the YAML map, or nothing if the keyframe has no metadata
-        if (const auto md = mp2p_icp::get_keyframe_metadata(*kf.sf); md)
+        const auto md = mp2p_icp::get_keyframe_metadata(*kf.sf);
+        if (md && mp2p_icp::keyframe_metadata_version(*md) != 1)
         {
-            if (mp2p_icp::keyframe_metadata_version(*md) == 1 && md->has("place"))
-            {
-                const auto placeId = (*md)["place"]["id"].as<uint32_t>();
-                std::cout << "place " << placeId << "\n";
-            }
+            continue;  // a newer format: neither read nor changed here
+        }
+        if (md && md->has("place"))
+        {
+            const auto placeId = (*md)["place"]["id"].as<uint32_t>();
+            std::cout << "place " << placeId << "\n";
         }
 
         // Write a key of your own on a copy of the keyframe's sensory frame
@@ -206,8 +208,16 @@ versions can guard the include with ``__has_include`` and the code with the macr
         mrpt::containers::yaml value = mrpt::containers::yaml::Map();
         value["score"]                = 0.8;
         auto sf = std::make_shared<mrpt::obs::CSensoryFrame>(*kf.sf);
-        mp2p_icp::set_keyframe_metadata(*sf, "mytool_score", value);
-        kf.sf = sf;
+        try
+        {
+            mp2p_icp::set_keyframe_metadata(*sf, "mytool_score", value);
+            kf.sf = sf;
+        }
+        catch (const std::exception& e)
+        {
+            // E.g. a comment that is not a YAML map: that keyframe is left as it was
+            std::cerr << "Keyframe not changed: " << e.what() << "\n";
+        }
     }
     if (!sm.saveToFile("map_out.simplemap"))
     {
