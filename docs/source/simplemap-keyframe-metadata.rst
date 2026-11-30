@@ -237,9 +237,11 @@ What the helpers do:
   keyframe's first observation that has one (pass the keyframe reference time when you know it).
 - The other entries keep their text when the comment is a block-style map with plain or simply quoted keys (what
   every producer writes); anything else is parsed and written again whole, and its entries read back the same.
-- Strings: MRPT's YAML writer writes strings as they are, so a string that is already a quoted YAML scalar (e.g.
-  ``"'[1 2 3]'"``, as MOLA-LO writes its bounding boxes) is written as is, and any other string is quoted when it
-  would not read back as the same string.
+- Strings: a string that is already a quoted YAML scalar (e.g. ``"'[1 2 3]'"``, as MOLA-LO writes its bounding
+  boxes) stands for its contents. Before MRPT 3.7, MRPT's YAML writer writes strings as they are: such strings are
+  written as is, and any other string is quoted when it would not read back as the same string. From MRPT 3.7 on,
+  the writer quotes strings itself, and the helpers give it pre-quoted strings unquoted. Either way the value read
+  back is the same; a string that reads as a number, boolean or null may be refused, depending on the MRPT version.
 - The new text is parsed once: if the key would not read back as given, or the metadata is not a YAML map or is of
   a newer version, nothing changes and an exception is thrown (unlike ``get_keyframe_metadata()``, which returns
   nothing for metadata that is not a map).
