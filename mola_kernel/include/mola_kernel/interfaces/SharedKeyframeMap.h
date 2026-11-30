@@ -103,7 +103,9 @@ class SharedKeyframeMap
 
     /** Raw observations / annotations for this keyframe (point clouds,
      *  images, IMU windows, etc.), merged into the central map's keyframe
-     *  storage. */
+     *  storage. The observation objects are shared from then on by the front
+     *  end, the map and the readers of keyframe_map_snapshot(): none of them
+     *  modifies them afterwards. */
     mrpt::obs::CSensoryFrame observations;
 
     /** Front-end-reported quality in [0,1] (0=worst, 1=best). May be used to
@@ -114,7 +116,8 @@ class SharedKeyframeMap
 
   /** Requests inserting one keyframe into the central map.
    *  \return The central-map keyframe id, or `std::nullopt` if the request
-   *  was rejected.
+   *  was rejected. Ids are 0, 1, 2... in insertion order, and are never
+   *  removed nor renumbered.
    */
   virtual std::optional<KeyFrameID> requestInsertKeyframe(const KeyframeInsertRequest& req) = 0;
 
@@ -143,14 +146,16 @@ class SharedKeyframeMap
 
     /** Observations of the keyframes `first_id`, `first_id + 1`, ..., as
      *  inserted (KeyframeInsertRequest::observations). Shallow copies: the
-     *  observation objects are shared with the map and other modules, so
-     *  duplicate them before loading, unloading or modifying them. */
+     *  observation objects are shared with the map and other modules and are
+     *  read-only for everyone. To load, unload or modify one, work on a deep
+     *  copy (e.g. a CObservationImage copy shares its pixels: copy the image
+     *  too). */
     std::vector<mrpt::obs::CSensoryFrame> observations;
 
     /** True once the map will not change any more (e.g. after the end-of-run
      *  passes of a mapper): no new keyframes and no new pose estimates. The
-     *  map is saved after this, so keyframe metadata written once it is seen
-     *  is still saved (see set_keyframe_metadata()). */
+     *  map saves its keyframes after this, once the writers of keyframe
+     *  metadata have sent their last values (see set_keyframe_metadata()). */
     bool is_final = false;
 
     /** File the map is (or will be) saved to, if any, so annotations can be
@@ -161,8 +166,9 @@ class SharedKeyframeMap
   /** A snapshot of the map: the poses of all keyframes, and the observations
    *  of those from `firstId` on (none if there are no such keyframes).
    *  Thread-safe; providers hold their locks only to copy, so it can be
-   *  called periodically from any thread. Nothing if the map does not offer
-   *  read access (the default). */
+   *  called periodically from any thread, also before the map module is
+   *  initialized. Nothing if the map does not offer read access (the
+   *  default) or is not ready yet. */
   [[nodiscard]] virtual std::optional<KeyframeMapSnapshot> keyframe_map_snapshot(
       [[maybe_unused]] KeyFrameID firstId) const
   {
@@ -171,18 +177,30 @@ class SharedKeyframeMap
 
   /** Sets the top-level `key` of the metadata of some keyframes, by id: the
    *  per-keyframe YAML map stored in the simple-map (see "MOLA keyframe
-   *  metadata" in the docs). The map writes it into each keyframe's metadata
-   *  comment when it saves the keyframes, next to what is there already. A
-   *  null value removes the key from that keyframe. Later values replace
-   *  earlier ones: only those current at saving time are written.
+   *  metadata" in the docs). When the map saves its keyframes, it writes the
+   *  values current at that time into each keyframe's metadata comment, next
+   *  to what is there already; a key the comment already has (written by the
+   *  keyframe's front end) is kept as it is. Later values replace earlier
+   *  ones, and a null value withdraws the one this API set for that keyframe.
    *
-   *  A writer whose values depend on the final map passes `lastValues = true`
-   *  (with its last changes, maybe none) once it has seen
-   *  KeyframeMapSnapshot::is_final. At the end of the run, before saving, the
-   *  map waits (up to a timeout) for that from every key written before.
+   *  The end of the run:
+   *  - A writer registers its key early, with a call with no values and
+   *    `lastValues = false`, as soon as it finds the map (before the map
+   *    becomes final).
+   *  - `lastValues = true` means "this writer sends nothing more for this
+   *    key". A writer sends it once its values are final (normally after it
+   *    has seen KeyframeMapSnapshot::is_final, or at once if they do not
+   *    depend on the final poses), and also whenever it stops for any other
+   *    reason (an error, shutdown).
+   *  - Before saving, the map waits until every registered key got its last
+   *    values, up to a timeout that every write extends. A key first written
+   *    after the map was saved is not saved.
    *
-   *  Thread-safe. \return false if the map does not keep keyframe metadata
-   *  (the default). */
+   *  Thread-safe. \return false, and nothing is stored, if the map does not
+   *  keep keyframe metadata (the default), is not ready yet, the key is not
+   *  valid (empty, not made of letters, digits and '_', or reserved, e.g.
+   *  `version`), an id is not a keyframe of the map, or the map was already
+   *  saved. */
   virtual bool set_keyframe_metadata(
       [[maybe_unused]] const std::string&                                  key,
       [[maybe_unused]] const std::map<KeyFrameID, mrpt::containers::yaml>& values,

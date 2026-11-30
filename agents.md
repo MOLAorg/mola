@@ -186,17 +186,21 @@ All plugin modules derive from these virtual base classes:
   `requestInsertKeyframe()`, decoupled from their own local map/odometry
   frame. Detected via `findService<>()` the same way as `NavStateFilter`,
   but optional.
+  Keyframe ids are 0, 1, 2... and never change; inserted observations are
+  shared and read-only for everyone from then on.
   Optional read access (appended virtual, default: none):
   `keyframe_map_snapshot(firstId)` returns the current poses of all keyframes,
   a `poses_revision` that changes when they are re-estimated, the observations
-  of the keyframes from `firstId` on (shallow copies: duplicate before loading or
+  of the keyframes from `firstId` on (shallow copies: deep-copy before loading or
   unloading), `is_final` once the map stops changing, and the file it is saved to.
+  Safe before the map is initialized (nothing then).
   Optional keyframe metadata (appended virtual, default: false):
   `set_keyframe_metadata(key, {kf_id: yaml}, lastValues)` stores one top-level key
   of the keyframe metadata (docs page `simplemap-keyframe-metadata`), merged into
   each keyframe's metadata comment at save time, keeping the keys other tools
-  wrote. Writers send `lastValues=true` after seeing `is_final`; the map waits for
-  them (with a timeout) before saving.
+  wrote. Writers register their key early (no values), send `lastValues=true`
+  when they will send nothing more (final values after `is_final`, or when they
+  stop); the map waits for all registered keys, with an inactivity timeout.
 - `ImuBiasSource`: per-IMU (sensor label) gyroscope/accelerometer bias
   estimates with covariances, from a provider (e.g. a state estimator) to any
   consumer (e.g. LIO deskew): query `imu_bias(label, t)` from any thread, or
@@ -713,9 +717,9 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE` | `interfaces/NavStateFilter.h` | geo-reference accessor |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME` | `interfaces/NavStateFilter.h` | `transform_frame()` |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `interfaces/NavStateFilter.h` | `fuse_pose_deferred()`: a pose whose covariance is a future |
+| `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT` | `interfaces/SharedKeyframeMap.h` | `keyframe_map_snapshot()`: read access to the keyframes of a central map and their current poses (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA` | `interfaces/SharedKeyframeMap.h` | `set_keyframe_metadata()`: per-keyframe metadata entries the central map saves with its keyframes (optional: default returns false) |
-| `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
 | `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` | CMake (PUBLIC) | `IncrementalPointCloud` is functional (nanoflann >= 1.10) |
 | `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE` | CMake (PUBLIC) | incremental k-d tree save/load (nanoflann >= 1.11) |
 | `MOLA_MM_HAS_RKNN_SEARCH` | `mola_metric_maps` sources | MRPT's radius-limited kNN overload is usable (nanoflann >= 1.5.1) |
