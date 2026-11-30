@@ -358,9 +358,8 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   them. Points are colored by `recolorize_by` ("z" or "weight") through
   `colormap`; `render_as_mesh` polygonizes instead, by marching **tetrahedra**
   (six per cell sharing the main diagonal, which keeps the mesh watertight with
-  three cases instead of a 256-entry cube table). Note that
-  `CSetOfTriangles::setColor_u8()` recurses into itself in MRPT 2.x, so the mesh
-  colors each triangle. Tests: `tests/test-mola_metric_maps_tsdf.cpp`.
+  three cases instead of a 256-entry cube table). The mesh carries the color in
+  each triangle. Tests: `tests/test-mola_metric_maps_tsdf.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
   `mrpt::maps::CGenericPointsMap`, backed by **one** incremental spatial index
@@ -760,7 +759,7 @@ colcon build --symlink-install
 
 | Dependency | Purpose |
 |------------|---------|
-| **MRPT** (2.x) | Core robotics toolkit: poses, observations, maps, OpenGL GUI, serialization. No hard minimum is pinned; the few newer APIs used are compile-time detected (see "Feature macros") |
+| **MRPT** (3.x) | Core robotics toolkit: poses, observations, maps, OpenGL GUI, serialization. Released in rosdistro as `mrpt3`; MRPT 2.x is not supported. APIs newer than the MRPT 3 of every distro are compile-time detected (see "Compatibility gates") |
 | **mp2p_icp** | Point cloud ICP registration (matchers/solvers consumed by `mola_metric_maps`, and by relocalization) |
 | **nanoflann** (`nanoflann_vendor`) | k-d trees for `IncrementalPointCloud` / `KeyframePointCloudMap`; version-gated features |
 | **TBB** | Intel Threading Building Blocks for parallelism (optional) |
