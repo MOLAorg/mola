@@ -20,11 +20,18 @@
 
 #include <mrpt/core/Clock.h>
 #include <mrpt/obs/CSensoryFrame.h>
+#include <mrpt/poses/CPose3D.h>
 #include <mrpt/poses/CPose3DPDFGaussian.h>
 
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
+
+/** Feature macro: when defined, SharedKeyframeMap offers the optional
+ *  keyframe_map_snapshot(): read access to the keyframes of the central map
+ *  and their current pose estimates. */
+#define MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT 1
 
 namespace mola
 {
@@ -38,6 +45,10 @@ namespace mola
  *  addition to (or instead of) writing its own `.simplemap`.
  *
  *  Implementations are required to be thread-safe.
+ *
+ *  Optionally, a central map also gives read access to its keyframes and their
+ *  current pose estimates (keyframe_map_snapshot()), e.g. for a module that
+ *  annotates the map as it grows and as its poses are corrected.
  *
  *  \ingroup mola_kernel_interfaces_grp
  */
@@ -100,6 +111,56 @@ class SharedKeyframeMap
    *  was rejected.
    */
   virtual std::optional<KeyFrameID> requestInsertKeyframe(const KeyframeInsertRequest& req) = 0;
+
+  /** @name Optional read access (default implementations: not available)
+   * @{ */
+
+  /** The keyframes of the central map with their current pose estimates. */
+  struct KeyframeMapSnapshot
+  {
+    KeyframeMapSnapshot() = default;
+
+    /** Changes whenever the pose estimates of keyframes already in the map
+     *  change (e.g. after each solve of a global pose graph). */
+    std::uint64_t poses_revision = 0;
+
+    /** Current pose estimate (vehicle frame) in the map frame of every
+     *  keyframe, by id (0, 1, ...). */
+    std::vector<mrpt::poses::CPose3D> poses;
+
+    /** Time of every keyframe, by id. */
+    std::vector<mrpt::Clock::time_point> timestamps;
+
+    /** Id of the first keyframe in `observations`. */
+    KeyFrameID first_id = 0;
+
+    /** Observations of the keyframes `first_id`, `first_id + 1`, ..., as
+     *  inserted (KeyframeInsertRequest::observations). Shallow copies: the
+     *  observation objects are shared with the map and other modules, so
+     *  duplicate them before loading, unloading or modifying them. */
+    std::vector<mrpt::obs::CSensoryFrame> observations;
+
+    /** True once the map will not change any more (e.g. after the end-of-run
+     *  passes of a mapper): no new keyframes and no new pose estimates. */
+    bool is_final = false;
+
+    /** File the map is (or will be) saved to, if any, so annotations can be
+     *  saved next to it. Empty: none. */
+    std::string map_file;
+  };
+
+  /** A snapshot of the map: the poses of all keyframes, and the observations
+   *  of those from `firstId` on (none if there are no such keyframes).
+   *  Thread-safe; providers hold their locks only to copy, so it can be
+   *  called periodically from any thread. Nothing if the map does not offer
+   *  read access (the default). */
+  [[nodiscard]] virtual std::optional<KeyframeMapSnapshot> keyframe_map_snapshot(
+      [[maybe_unused]] KeyFrameID firstId) const
+  {
+    return std::nullopt;
+  }
+
+  /** @} */
 };
 
 }  // namespace mola

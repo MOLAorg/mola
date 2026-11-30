@@ -41,3 +41,10 @@ mola_add_test(
   LINK_LIBRARIES
     mola::mola_kernel
 )
+
+mola_add_test(
+  TARGET  test-shared-keyframe-map
+  SOURCES test_shared_keyframe_map.cpp
+  LINK_LIBRARIES
+    mola::mola_kernel
+)
