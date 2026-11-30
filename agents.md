@@ -741,6 +741,7 @@ Guard with `#if defined(...)`, never with a version check.
   (`catkin_prepare_release --bump minor`): otherwise packages built against the previous patch
   release load the new library and silently corrupt memory (e.g. a struct grown by the library
   overruns the caller's stack copy).
+- **Compatibility gates:** when code is gated by a header check, feature macro or version test (`__has_include`, `*_HAS_*`, `MRPT_VERSION >= ...`) only so it builds against dependency versions already released in the active ROS 2 distros, add it to "Compatibility gates" below (gate, dependency, first version with it, date). About once a month, check whether every active (non-EOL) ROS 2 distro ships that version (`ros/rosdistro` `<distro>/distribution.yaml`, then the binary sync); once all do, delete the fallback code and the entry.
 
 Build standalone:
 ```bash
@@ -910,3 +911,25 @@ parameter table mirrors the launch arguments and env vars defined in
 `mola_lidar_odometry`: keep both in sync following the "Sync rule" section
 of `mola_lidar_odometry/agents.md`. Headings are unnumbered: link sections
 with `:ref:` to their `mola_ros2_cookbook_*` anchor, never by number.
+
+## Compatibility gates
+
+Last checked 2026-11-30, against the binary sync of humble, jazzy, kilted (active until its EOL is
+announced) and lyrical, and rosdistro for rolling (no synced binaries for its platform yet).
+MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versions are dead code.
+
+| Gate | Used in | Provided by | First version | Added | In all active distros |
+|---|---|---|---|---|---|
+| `MRPT_VERSION` tests against 2.x (`>= 0x020e0d`, `0x020f00`, `0x020f03`, `0x020f07`, `0x020f0b`; `< 0x020f03`) | `RawDataSourceBase.h` (mola_kernel), `RawlogDataset.h`, `KeyframePointCloudMap.cpp`, `BridgeROS2.cpp` | MRPT | 2.14.13 to 2.15.11 | 2025-10-07 | yes: ready to remove (MRPT 3 is required) |
+| `MRPT_HAS_KDTREE_SAVE_LOAD_INDEX` | `KeyframePointCloudMap.cpp`, `apps/mm-kf-bake-kdtrees`, `test-mola_metric_maps_keyframemap.cpp` | MRPT | 3.1.0 | 2026-07-02 | yes: ready to remove |
+| `MRPT_HAS_KDTREE_CAPABLE_DISABLE` | `IncrementalPointCloud.cpp`, `test-mola_metric_maps_incrementalpointcloud-stress.cpp` | MRPT | 3.3.0 | 2026-09-18 | yes: ready to remove |
+| `MRPT_IMGUI_HAS_BACKGROUND_SCENE_VIEW` | `mola_viz_imgui/src/MolaVizImGuiCore.cpp` | MRPT | 3.5.0 | 2026-10-06 | no: lyrical (3.3.1) |
+| `MRPT_HAS_METRIC_MAP_POINTS_VIEW` | `mola_metric_maps`: `TSDF.h`, `NDT.h`, `HashedVoxelPointCloud.h`, `KeyframePointCloudMap.h`, tests | MRPT | 3.5.3 | 2026-10-16 | no: lyrical (3.3.1) |
+| `MRPT_VERSION < 0x030600` | `IncrementalPointCloud.cpp`, `KeyframePointCloudMap.cpp` | MRPT | 3.6.0 | 2026-10-31 | no: lyrical (3.3.1) |
+| `MRPT_ROS2_BRIDGE_VERSION >= 0x030300`, `>= 0x030400` | `mola_bridge_ros2/src/BridgeROS2.cpp` | mrpt_libros_bridge | 3.3.0, 3.4.0 | 2026-02-12 | yes: ready to remove |
+| `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | unreleased (after 4.2.0) | 2026-11-23 | no: not released yet |
+| `__has_include(<mp2p_icp/MatchingDistanceProfile.h>)`, `MP2P_ICP_HAS_MATCHING_DISTANCE_PROFILE` | `MatchingDistanceProfileCompat.h`, `IncrementalPointCloud.{h,cpp}`, `KeyframePointCloudMap.{h,cpp}` | mp2p_icp | 2.13.0 | 2026-08-11 | yes: ready to remove |
+| `__has_include(<mp2p_icp/pointcloud_field_utils.h>)` and the `rotateViewDirectionFields()` probe (`MOLA_MM_HAS_ROTATE_VIEW_HEADER`) | `KeyframePointCloudMap.cpp` | mp2p_icp | 2.11.0 | 2026-06-18 | yes: ready to remove |
+| `MP2P_ICP_HAS_NN_VISIT_PT2PL_CANDIDATES` | `NDT.{h,cpp}` | mp2p_icp | 2.13.1 | 2026-08-22 | yes: ready to remove |
+| nanoflann >= 1.10 / 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` and `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree{,_stub}.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann_vendor | 1.10.0, 1.11.0 | 2026-07-25 | yes: ready to remove (the two macros are public) |
+| `NANOFLANN_VERSION >= 0x151` (`MOLA_MM_HAS_RKNN_SEARCH`), `>= 0x1A1` | `KeyframePointCloudMap.cpp`, `test-mola_metric_maps_keyframemap.cpp` | nanoflann_vendor (through MRPT) | 1.5.1 | 2026-08-08 | yes: ready to remove |
