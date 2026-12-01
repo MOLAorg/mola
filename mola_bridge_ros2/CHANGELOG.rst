@@ -3,6 +3,13 @@ Changelog for package mola_bridge_ros2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+* New msg_type RGBD to subscribe to RGB-D cameras (color and depth topics, raw or compressed); needs a mrpt_libros_bridge release newer than 4.2.0 (`#303 <https://github.com/MOLAorg/mola/issues/303>`_)
+* Diagnostics: bool values are published as std_msgs/Bool, and characters that are invalid in topic names are replaced in diagnostics labels (`#301 <https://github.com/MOLAorg/mola/issues/301>`_)
+* Requires mrpt_libros_bridge >= 3.4.0 (`#308 <https://github.com/MOLAorg/mola/issues/308>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-11-20)
 ------------------
 * Per-topic odometry_as_robot_pose_observation, so planar wheel odometry and SE(3) LiDAR/visual odometry can be fused together.

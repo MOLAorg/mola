@@ -2,6 +2,11 @@
 Changelog for package mola_demos
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Particle filter demo: fix sigma_dist, which is a variance (m^2), not a distance (`#305 <https://github.com/MOLAorg/mola/issues/305>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-11-20)
 ------------------
 * Docs: redirect the URLs of merged and renamed pages.

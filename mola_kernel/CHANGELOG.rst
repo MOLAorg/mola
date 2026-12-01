@@ -2,6 +2,13 @@
 Changelog for package mola_kernel
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* SharedKeyframeMap: optional read access to the keyframes and their current poses (keyframe_map_snapshot()), and per-keyframe metadata saved with the map (set_keyframe_metadata()) (`#306 <https://github.com/MOLAorg/mola/issues/306>`_)
+* VizInterface: optional create_3d_view_subwindow(), extra 3D views with their own scene and camera in dockable sub-windows (`#300 <https://github.com/MOLAorg/mola/issues/300>`_)
+* Fix a race on the diagnostics queue (the wrong mutex was locked when moving messages out) that could corrupt the heap; the queue is now capped to MAX_QUEUED_DIAGNOSTICS messages per module (`#301 <https://github.com/MOLAorg/mola/issues/301>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-11-20)
 ------------------
 * VizInterface: optional update_viewport_camera() (look-at, azimuth, elevation and distance at once).

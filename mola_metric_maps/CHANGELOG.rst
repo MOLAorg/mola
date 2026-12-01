@@ -2,6 +2,13 @@
 Changelog for package mola_metric_maps
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* KeyframePointCloudMap: a baked KD-tree index written by another nanoflann version no longer prevents loading the map; it is rebuilt on the first query (`#304 <https://github.com/MOLAorg/mola/issues/304>`_)
+* Python wheels: built for all supported CPython versions, now including 3.15 (`#295 <https://github.com/MOLAorg/mola/issues/295>`_)
+* nanoflann >= 1.10 is now required; MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD is always defined (`#308 <https://github.com/MOLAorg/mola/issues/308>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.6.0 (2026-11-20)
 ------------------
 * Opt-in gravity-aligned surface-side view filter (SurfaceSideGravityAligned).
