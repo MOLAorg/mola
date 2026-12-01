@@ -3,8 +3,8 @@ Changelog for package mola_input_rosbag2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-Forthcoming
------------
+3.7.0 (2026-12-01)
+------------------
 * RGB-D cameras through the mrpt_libros_bridge assembler: compressed topics (compressedDepth, JPEG/PNG intensity), 16-bit infrared scaling, intensity_channel; default max_time_offset is now 10 ms (`#303 <https://github.com/MOLAorg/mola/issues/303>`_)
 * Dropped the cv_bridge (OpenCV) dependency: compressed images are decoded by MRPT, and grayscale ones now stay single-channel; requires MRPT >= 3.3.0 and mrpt_libros_bridge >= 4.1.0 (`#298 <https://github.com/MOLAorg/mola/issues/298>`_)
 * Contributors: Jose Luis Blanco-Claraco

@@ -2,8 +2,8 @@
 Changelog for package mola_viz_imgui
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.7.0 (2026-12-01)
+------------------
 * Extra 3D views in dockable sub-windows (VizInterface::create_3d_view_subwindow()), each with its own scene and orbit camera, listed in the "View" menu (`#300 <https://github.com/MOLAorg/mola/issues/300>`_)
 * Contributors: Jose Luis Blanco-Claraco
 
