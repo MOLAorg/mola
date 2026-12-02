@@ -56,6 +56,10 @@ namespace mola
  *   queries are pure reads.
  * - Metric: covariances are in m^2.
  *
+ * Diagnostics: if the environment variable `MOLA_VOXELSTATSMAP_FILE` names a
+ * writable file, one line per inserted scan is appended with the cell counts
+ * (active, planes, Gaussians, within 30 m). Off by default.
+ *
  * It implements mp2p_icp::NearestCellCapable for mp2p_icp::Matcher_VoxelCell.
  *
  * The cell model follows the covariance-informed cells of CIO-LIO (running

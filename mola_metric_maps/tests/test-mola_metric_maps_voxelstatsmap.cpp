@@ -318,6 +318,7 @@ void test_neighbor_fallback()
   ASSERT_(m.nn_search_cell(q, false).cell == nullptr);
   const auto* c = m.nn_search_cell(q, true).cell;
   ASSERT_(c != nullptr);
+  ASSERT_(m.nn_search_cell(q, true).from_neighbor);
   ASSERT_NEAR_(c->mean.x, 0.75f, 0.05f);  // the second one is closer
 
   // Two cells away: nothing.

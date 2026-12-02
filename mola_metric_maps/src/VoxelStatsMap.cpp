@@ -28,6 +28,10 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
 #include <vector>
 
 #if defined(MOLA_METRIC_MAPS_USE_TBB)
@@ -166,6 +170,32 @@ void mergeGroup(
   }
   c.dirty = true;
 }
+
+/** Optional per-insertion diagnostics: if MOLA_VOXELSTATSMAP_FILE names a
+ *  writable file, one line per inserted scan with the cell counts. Off by
+ *  default; it does not change the map. */
+std::ostream* insertionStream()
+{
+  static std::unique_ptr<std::ofstream> s_file = []() -> std::unique_ptr<std::ofstream>
+  {
+    const char* path = ::getenv("MOLA_VOXELSTATSMAP_FILE");
+    if (!path || !path[0])
+    {
+      return {};
+    }
+    auto f = std::make_unique<std::ofstream>(path, std::ios::out | std::ios::app);
+    if (!f->is_open())
+    {
+      return {};
+    }
+    *f << "# call\tscans\tx\ty\tz\tpoints\ttouched\tnew\tcells\tactive\tplane\tgauss"
+          "\tactive_30m\tplane_30m\n";
+    return f;
+  }();
+  return s_file ? s_file.get() : nullptr;
+}
+
+std::atomic<uint64_t> insertionCallCounter{0};
 
 /// Fixed visiting order of the 26 neighbors, so ties resolve the same way.
 const std::array<VoxelStatsMap::global_index3d_t, 26>& neighborOffsets()
@@ -508,9 +538,10 @@ void VoxelStatsMap::insertPointsAsScan(
 
   // 2/3: create the new cells. Nothing is inserted after this, so the cell
   // pointers stay valid during the parallel updates below.
+  size_t nNew = 0;
   for (const auto& g : groups)
   {
-    cells_.try_emplace(g.idx);
+    nNew += cells_.try_emplace(g.idx).second ? 1 : 0;
   }
   std::vector<Cell*> cellPtrs(groups.size());
   for (size_t k = 0; k < groups.size(); k++)
@@ -547,6 +578,37 @@ void VoxelStatsMap::insertPointsAsScan(
 #endif
 
   scans_inserted_++;
+
+  if (auto* dbg = insertionStream(); dbg)
+  {
+    size_t       nActive  = 0;
+    size_t       nPlane   = 0;
+    size_t       nNear    = 0;
+    size_t       nNearPl  = 0;
+    const double maxDist2 = 30.0 * 30.0;
+    for (const auto& [idx, c] : cells_)
+    {
+      if (!isActive(c))
+      {
+        continue;
+      }
+      const bool isPlane = c.ref.model == mp2p_icp::CellModel::Plane;
+      nActive++;
+      nPlane += isPlane ? 1 : 0;
+      const double d2 = mrpt::square(c.ref.mean.x - robotPosition.x) +
+                        mrpt::square(c.ref.mean.y - robotPosition.y) +
+                        mrpt::square(c.ref.mean.z - robotPosition.z);
+      if (d2 < maxDist2)
+      {
+        nNear++;
+        nNearPl += isPlane ? 1 : 0;
+      }
+    }
+    *dbg << insertionCallCounter++ << '\t' << scans_inserted_ << '\t' << robotPosition.x << '\t'
+         << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << groups.size() << '\t'
+         << nNew << '\t' << cells_.size() << '\t' << nActive << '\t' << nPlane << '\t'
+         << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\n';
+  }
 }
 
 void VoxelStatsMap::insertScan(
@@ -629,8 +691,9 @@ mp2p_icp::NearestCellCapable::CellQuery VoxelStatsMap::nn_search_cell(
     const float d = (it->second.ref.mean - p).sqrNorm();
     if (d < bestD)
     {
-      bestD  = d;
-      q.cell = &it->second.ref;
+      bestD           = d;
+      q.cell          = &it->second.ref;
+      q.from_neighbor = true;
     }
   }
   return q;
