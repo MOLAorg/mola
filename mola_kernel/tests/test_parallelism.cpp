@@ -20,6 +20,7 @@
 #include <mola_kernel/utils/parallelism.h>
 #include <mrpt/core/exceptions.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -42,14 +43,20 @@ void test_env_var()
   ::setenv("MOLA_MAX_THREADS", "3", 1);
   ASSERT_EQUAL_(mola::max_parallel_threads(), 3U);
 
-  // Invalid values fall back to the physical cores:
+  // A value above the default cap is honored:
+  ::setenv("MOLA_MAX_THREADS", "64", 1);
+  ASSERT_EQUAL_(mola::max_parallel_threads(), 64U);
+
+  // Invalid values fall back to the default:
+  const unsigned int expected_default =
+      std::min(mola::physical_core_count(), mola::DEFAULT_MAX_PARALLEL_THREADS);
   for (const char* bad : {"0", "-2", "abc", "4x", "", "99999999999"})
   {
     ::setenv("MOLA_MAX_THREADS", bad, 1);
-    ASSERT_EQUAL_(mola::max_parallel_threads(), mola::physical_core_count());
+    ASSERT_EQUAL_(mola::max_parallel_threads(), expected_default);
   }
   ::unsetenv("MOLA_MAX_THREADS");
-  ASSERT_EQUAL_(mola::max_parallel_threads(), mola::physical_core_count());
+  ASSERT_EQUAL_(mola::max_parallel_threads(), expected_default);
 }
 }  // namespace
 

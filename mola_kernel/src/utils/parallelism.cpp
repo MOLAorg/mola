@@ -19,6 +19,7 @@
 
 #include <mola_kernel/utils/parallelism.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -92,5 +93,5 @@ unsigned int mola::max_parallel_threads()
       return static_cast<unsigned int>(n);
     }
   }
-  return physical_core_count();
+  return std::min(physical_core_count(), DEFAULT_MAX_PARALLEL_THREADS);
 }

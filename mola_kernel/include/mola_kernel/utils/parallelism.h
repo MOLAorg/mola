@@ -27,13 +27,18 @@ namespace mola
  */
 unsigned int physical_core_count();
 
+/** Upper limit of max_parallel_threads() when `MOLA_MAX_THREADS` is not set. */
+constexpr unsigned int DEFAULT_MAX_PARALLEL_THREADS = 4;
+
 /** Maximum number of threads that MOLA executables let the parallel
  *  algorithms (TBB) use: the environment variable `MOLA_MAX_THREADS` if it
- *  holds a positive integer, otherwise physical_core_count().
+ *  holds a positive integer, otherwise physical_core_count() but no more than
+ *  DEFAULT_MAX_PARALLEL_THREADS.
  *
- * Extra hardware threads of the same cores do not make LiDAR odometry faster,
- * but the idle TBB workers spin while waiting for the next (short) parallel
- * loop, so each one burns CPU that other processes need.
+ * LiDAR odometry runs many short parallel loops per scan, which do not scale
+ * much beyond a few threads, while the idle TBB workers spin waiting for the
+ * next one: each extra worker burns CPU that other processes need, for little
+ * gain in time per scan. The results do not depend on the number of threads.
  */
 unsigned int max_parallel_threads();
 
