@@ -111,16 +111,28 @@ Number of threads
 -----------------
 
 The parallel algorithms of all modules (TBB) use, at most, as many threads as
-**physical CPU cores** the process may run on, not one per hardware thread.
-Idle TBB workers spin (yielding in a loop) between the many short parallel
-loops of each ICP iteration, so every extra worker burns CPU that the rest of
-the robot software needs, while the extra hardware threads of a core (SMT,
-Hyper-Threading) add no computing power. Measured on an 8-core, 16-thread CPU,
-LiDAR localization at 10 Hz: 16 threads used 5.4 to 6.3 cores, 8 threads 2.1
-cores, with the same results (parallel sums are deterministic). The scans took
-23 ms instead of 28 ms with 16 threads, only because the spinning workers keep
-every core awake. Set the environment variable ``MOLA_MAX_THREADS`` to another
-positive number to change it. ``mola-lidar-odometry-cli`` does the same.
+**physical CPU cores** the process may run on, and **no more than 4**. LiDAR
+odometry runs many short parallel loops per scan that do not scale much past a
+few threads, while idle TBB workers spin (yielding in a loop) waiting for the
+next loop, so every extra worker burns CPU that the rest of the robot software
+needs. The extra hardware threads of a core (SMT, Hyper-Threading) add no
+computing power at all. Results do not depend on the number of threads (the
+parallel sums are deterministic): trajectories are byte-identical.
+
+Measured on an 8-core, 16-thread CPU with ``mola_lidar_odometry`` on KITTI,
+Oxford Spires, GrandTour, VBR and a ground robot, against 8 threads:
+
+- Replaying at the sensor rate (as on a robot), 4 threads use 22 to 29 % less
+  CPU for 3 to 6 ms more per scan, and 2 threads 39 to 49 % less CPU for 7 to
+  17 ms more per scan, with no more dropped scans than 8 threads.
+- Offline, as fast as possible, 4 threads use 24 to 31 % less CPU for 0 to 17 %
+  more time; 2 threads 41 to 48 % less CPU for 6 to 45 % more time.
+
+Set the environment variable ``MOLA_MAX_THREADS`` to another positive number to
+change it: higher where the time per scan matters more than the CPU, e.g. a
+dense LiDAR at a high rate on a dedicated computer, or ``2`` to fit more
+parallel jobs on one machine (batch evaluation, CI). ``mola-lidar-odometry-cli``
+does the same.
 
 
 ----
