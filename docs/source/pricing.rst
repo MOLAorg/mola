@@ -141,10 +141,10 @@ Community vs. Pro
        </tr>
        <tr class="data-row">
          <td>
-           Sensor calibration (LiDAR&#8209;camera, camera intrinsics)
+           Sensor calibration (LiDAR&#8209;camera, camera intrinsics, multi&#8209;LiDAR and time sync)
            <span class="feat-note">Proprietary tools, offered as online services in MOLA cloud</span>
          </td>
-         <td class="comm-col"><a href="lidar-camera-calibration-online.html">Online (MOLA cloud)</a></td>
+         <td class="comm-col"><a href="lidar-camera-calibration-online.html">Online (MOLA cloud)</a>, <a href="multi-lidar-calibration-online.html">multi&#8209;LiDAR</a></td>
          <td class="pro-col"><span class="check-icon">&#10004;</span> Online, with the included tokens</td>
        </tr>
        <tr class="data-row">
