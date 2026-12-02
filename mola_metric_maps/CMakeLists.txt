@@ -53,6 +53,7 @@ set(LIB_SRCS
   src/SparseTreesPointCloud.cpp
   src/SparseVoxelPointCloud.cpp
   src/TSDF.cpp
+  src/VoxelStatsMap.cpp
 )
 set(LIB_PUBLIC_HDRS
   include/mola_metric_maps/FixedDenseGrid3D.h
@@ -67,6 +68,7 @@ set(LIB_PUBLIC_HDRS
   include/mola_metric_maps/SparseVoxelPointCloud.h
   include/mola_metric_maps/TSDF.h
   include/mola_metric_maps/ViewDirectionFilter.h
+  include/mola_metric_maps/VoxelStatsMap.h
 )
 
 list(APPEND LIB_SRCS

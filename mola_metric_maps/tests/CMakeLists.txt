@@ -70,6 +70,14 @@ mola_add_test(
 )
 
 mola_add_test(
+  TARGET  test-mola_metric_maps_voxelstatsmap
+  SOURCES test-mola_metric_maps_voxelstatsmap.cpp
+  LINK_LIBRARIES
+  mola_metric_maps
+  Eigen3::Eigen
+)
+
+mola_add_test(
   TARGET  test-mola_metric_maps_serialization
   SOURCES test-serialization.cpp
   LINK_LIBRARIES

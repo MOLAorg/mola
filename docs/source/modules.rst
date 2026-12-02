@@ -126,7 +126,7 @@ Maps, tools and visualization
      - Purpose
    * - `mola_metric_maps <https://github.com/MOLAorg/mola/tree/develop/mola_metric_maps>`_
      - The map classes: ``KeyframePointCloudMap``, ``IncrementalPointCloud``,
-       ``NDT``, ``TSDF``, ``SparseVoxelPointCloud``, super-resolution occupancy
+       ``NDT``, ``TSDF``, ``VoxelStatsMap``, ``SparseVoxelPointCloud``, super-resolution occupancy
        grids, and the ``.mm`` CLI tools around them. Also usable from
        :ref:`Python <mola_metric_maps_python>`.
    * - `mp2p_icp <https://github.com/MOLAorg/mp2p_icp>`_

@@ -322,7 +322,8 @@ plus Python helpers in `python/`. Formats: TUM text and MRPT's own.
 Classes registered by `src/register.cpp` (these are the names a YAML must use):
 `mola::OccGrid` (super-resolution occupancy grid), `mola::HashedVoxelPointCloud`,
 `mola::SparseVoxelPointCloud`, `mola::SparseTreesPointCloud`, `mola::NDT`,
-`mola::TSDF`, `mola::KeyframePointCloudMap`, `mola::IncrementalPointCloud`.
+`mola::TSDF`, `mola::KeyframePointCloudMap`, `mola::IncrementalPointCloud`,
+`mola::VoxelStatsMap`.
 
 - `insertObservation()` follows MRPT: points of point clouds, Velodyne scans and
   `points3D_*` are in the **sensor** frame, placed at `robotPose + sensorPose`;
@@ -362,6 +363,17 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   (six per cell sharing the main diagonal, which keeps the mesh watertight with
   three cases instead of a 256-entry cube table). The mesh carries the color in
   each triangle. Tests: `tests/test-mola_metric_maps_tsdf.cpp`.
+- `VoxelStatsMap` (new 2026): per-cell running mean and scatter (weighted Chan
+  update, means stored relative to the cell center), equal weight per scan by
+  default (a scan's n points in a cell weigh 1/n each). Implements
+  `mp2p_icp::NearestCellCapable` for `Matcher_VoxelCell`: a cell is offered once it
+  has `min_scans_active` scans (bounded by the scans the map has received, so a
+  new map is usable from its second scan) and a model; plane or Gaussian (CIO-LIO's
+  rule: thickness and `plane_min_ratio`), refreshed at insertion, so queries are
+  pure reads. Metric covariances (m^2). Own cell, then the closest active of 26
+  neighbors within one cell diagonal. Pruning as TSDF (Chebyshev extent +
+  `max_cells`). Renders and exports active cell means. Tests:
+  `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
   `mrpt::maps::CGenericPointsMap`, backed by **one** incremental spatial index

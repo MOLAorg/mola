@@ -1,0 +1,921 @@
+/*               _
+ _ __ ___   ___ | | __ _
+| '_ ` _ \ / _ \| |/ _` | Modular Optimization framework for
+| | | | | | (_) | | (_| | Localization and mApping (MOLA)
+|_| |_| |_|\___/|_|\__,_| https://github.com/MOLAorg/mola
+
+ Copyright (C) 2018-2026 Jose Luis Blanco, University of Almeria,
+                         and individual contributors.
+ SPDX-License-Identifier: GPL-3.0
+ See LICENSE for full license information.
+*/
+
+/**
+ * @file   VoxelStatsMap.cpp
+ * @brief  Voxel map of running surface statistics (mean and scatter per cell)
+ * @author Jose Luis Blanco Claraco
+ * @date   Dec 02, 2026
+ */
+
+#include <mola_metric_maps/VoxelStatsMap.h>
+#include <mrpt/config/CConfigFileBase.h>  // MRPT_LOAD_CONFIG_VAR
+#include <mrpt/core/bits_math.h>
+#include <mrpt/obs/CObservationPointCloud.h>
+#include <mrpt/serialization/CArchive.h>
+#include <mrpt/viz/CPointCloudColoured.h>
+#include <mrpt/viz/CSetOfObjects.h>
+
+#include <Eigen/Dense>
+#include <algorithm>
+#include <array>
+#include <vector>
+
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#endif
+
+using namespace mola;
+
+namespace
+{
+/// Thickness margin [m^2] of the plane test, as in CIO-LIO's cells.
+constexpr double PLANE_THICKNESS_EPSILON = 1e-4;
+
+/// Grain size of the parallel per-cell updates.
+constexpr size_t CELL_GRAIN_SIZE = 256;
+
+/// The points one scan puts in one cell, relative to the cell center.
+struct ScanGroup
+{
+  VoxelStatsMap::global_index3d_t idx;
+
+  uint32_t n        = 0;
+  double   sum[3]   = {0, 0, 0};
+  double   sumsq[6] = {0, 0, 0, 0, 0, 0};  // xx, xy, xz, yy, yz, zz
+  float    rep[3]   = {0, 0, 0};
+  float    rep_d2   = std::numeric_limits<float>::max();
+
+  void add(double dx, double dy, double dz)
+  {
+    n++;
+    sum[0] += dx;
+    sum[1] += dy;
+    sum[2] += dz;
+    sumsq[0] += dx * dx;
+    sumsq[1] += dx * dy;
+    sumsq[2] += dx * dz;
+    sumsq[3] += dy * dy;
+    sumsq[4] += dy * dz;
+    sumsq[5] += dz * dz;
+    const auto d2 = static_cast<float>(dx * dx + dy * dy + dz * dz);
+    if (d2 < rep_d2)
+    {
+      rep_d2 = d2;
+      rep[0] = static_cast<float>(dx);
+      rep[1] = static_cast<float>(dy);
+      rep[2] = static_cast<float>(dz);
+    }
+  }
+};
+
+Eigen::Matrix3d symFromUpper(const float* c)
+{
+  Eigen::Matrix3d m;
+  m << c[0], c[1], c[2], c[1], c[3], c[4], c[2], c[4], c[5];
+  return m;
+}
+
+/// Unbiased covariance of a cell, or nullopt if undefined (a single point).
+std::optional<Eigen::Matrix3d> cellCovariance(const VoxelStatsMap::Cell& c)
+{
+  const double W = c.w_sum;
+  if (!(W > 0))
+  {
+    return {};
+  }
+  const double denom = W - static_cast<double>(c.w2_sum) / W;
+  if (!(denom > 0))
+  {
+    return {};
+  }
+  return symFromUpper(c.scatter) / denom;
+}
+
+/// Merges one scan group into a cell (weighted Chan update).
+void mergeGroup(
+    VoxelStatsMap::Cell& c, const ScanGroup& g, bool equalWeightPerScan, double maxScansPerCell)
+{
+  const double n  = g.n;
+  const double w  = equalWeightPerScan ? 1.0 / n : 1.0;
+  const double gw = w * n;
+
+  const Eigen::Vector3d gmean = Eigen::Vector3d(g.sum[0], g.sum[1], g.sum[2]) / n;
+  Eigen::Matrix3d       gscat;
+  gscat << g.sumsq[0], g.sumsq[1], g.sumsq[2], g.sumsq[1], g.sumsq[3], g.sumsq[4], g.sumsq[2],
+      g.sumsq[4], g.sumsq[5];
+  gscat -= n * gmean * gmean.transpose();
+
+  const double          W       = c.w_sum;
+  const double          Wnew    = W + gw;
+  const Eigen::Vector3d mean    = Eigen::Vector3d(c.mean[0], c.mean[1], c.mean[2]);
+  const Eigen::Vector3d delta   = gmean - mean;
+  const Eigen::Vector3d meanNew = mean + (gw / Wnew) * delta;
+
+  Eigen::Matrix3d S = symFromUpper(c.scatter);
+  S += w * gscat + (W * gw / Wnew) * delta * delta.transpose();
+
+  double W2 = static_cast<double>(c.w2_sum) + n * w * w;
+  double Wf = Wnew;
+
+  // Optional forgetting: scaling every past weight by f keeps the covariance
+  // and lowers the share of the past in future updates.
+  if (maxScansPerCell > 0 && Wf > maxScansPerCell)
+  {
+    const double f = maxScansPerCell / Wf;
+    Wf *= f;
+    W2 *= f * f;
+    S *= f;
+  }
+
+  for (int i = 0; i < 3; i++)
+  {
+    c.mean[i] = static_cast<float>(meanNew[i]);
+  }
+  c.scatter[0] = static_cast<float>(S(0, 0));
+  c.scatter[1] = static_cast<float>(S(0, 1));
+  c.scatter[2] = static_cast<float>(S(0, 2));
+  c.scatter[3] = static_cast<float>(S(1, 1));
+  c.scatter[4] = static_cast<float>(S(1, 2));
+  c.scatter[5] = static_cast<float>(S(2, 2));
+  c.w_sum      = static_cast<float>(Wf);
+  c.w2_sum     = static_cast<float>(W2);
+
+  if (g.rep_d2 < c.rep_d2)
+  {
+    c.rep_d2 = g.rep_d2;
+    c.rep[0] = g.rep[0];
+    c.rep[1] = g.rep[1];
+    c.rep[2] = g.rep[2];
+  }
+
+  c.points += g.n;
+  if (c.scans < std::numeric_limits<uint16_t>::max())
+  {
+    c.scans++;
+  }
+  c.dirty = true;
+}
+
+/// Fixed visiting order of the 26 neighbors, so ties resolve the same way.
+const std::array<VoxelStatsMap::global_index3d_t, 26>& neighborOffsets()
+{
+  static const auto offsets = []()
+  {
+    std::array<VoxelStatsMap::global_index3d_t, 26> o;
+    size_t                                          k = 0;
+    for (int dx = -1; dx <= 1; dx++)
+    {
+      for (int dy = -1; dy <= 1; dy++)
+      {
+        for (int dz = -1; dz <= 1; dz++)
+        {
+          if (dx == 0 && dy == 0 && dz == 0)
+          {
+            continue;
+          }
+          o[k++] = {dx, dy, dz};
+        }
+      }
+    }
+    return o;
+  }();
+  return offsets;
+}
+}  // namespace
+
+//  =========== Begin of Map definition ============
+MAP_DEFINITION_REGISTER("mola::VoxelStatsMap,VoxelStatsMap", mola::VoxelStatsMap)
+
+VoxelStatsMap::TMapDefinition::TMapDefinition() = default;
+
+void VoxelStatsMap::TMapDefinition::loadFromConfigFile_map_specific(
+    const mrpt::config::CConfigFileBase& s, const std::string& sectionPrefix)
+{
+  using namespace std::string_literals;
+
+  const std::string sSectCreation = sectionPrefix + "_creationOpts"s;
+  MRPT_LOAD_CONFIG_VAR(voxel_size, float, s, sSectCreation);
+
+  if (s.sectionExists(sectionPrefix + "_insertOpts"s))
+  {
+    insertionOpts.loadFromConfigFile(s, sectionPrefix + "_insertOpts"s);
+  }
+  if (s.sectionExists(sectionPrefix + "_renderOpts"s))
+  {
+    renderOpts.loadFromConfigFile(s, sectionPrefix + "_renderOpts"s);
+  }
+}
+
+void VoxelStatsMap::TMapDefinition::dumpToTextStream_map_specific(std::ostream& out) const
+{
+  LOADABLEOPTS_DUMP_VAR(voxel_size, float);
+
+  insertionOpts.dumpToTextStream(out);
+  renderOpts.dumpToTextStream(out);
+}
+
+mrpt::maps::CMetricMap::Ptr VoxelStatsMap::internal_CreateFromMapDefinition(
+    const mrpt::maps::TMetricMapInitializer& _def)
+{
+  const auto* def = dynamic_cast<const VoxelStatsMap::TMapDefinition*>(&_def);
+  ASSERT_(def);
+  auto obj = VoxelStatsMap::Create(def->voxel_size);
+
+  obj->insertionOptions = def->insertionOpts;
+  obj->renderOptions    = def->renderOpts;
+
+  return obj;
+}
+//  =========== End of Map definition Block =========
+
+IMPLEMENTS_SERIALIZABLE(VoxelStatsMap, CMetricMap, mola)
+
+// =====================================
+// Serialization
+// =====================================
+
+uint8_t VoxelStatsMap::serializeGetVersion() const { return 0; }
+
+void VoxelStatsMap::serializeTo(mrpt::serialization::CArchive& out) const
+{
+  out << voxel_size_;
+  insertionOptions.writeToStream(out);
+  renderOptions.writeToStream(out);
+  out << scans_inserted_;
+
+  out.WriteAs<uint64_t>(cells_.size());
+  for (const auto& [idx, c] : cells_)
+  {
+    out << idx.cx << idx.cy << idx.cz;
+    for (const float v : c.mean)
+    {
+      out << v;
+    }
+    for (const float v : c.scatter)
+    {
+      out << v;
+    }
+    out << c.w_sum << c.w2_sum;
+    for (const float v : c.rep)
+    {
+      out << v;
+    }
+    out << c.rep_d2 << c.points << c.scans;
+  }
+}
+
+void VoxelStatsMap::serializeFrom(mrpt::serialization::CArchive& in, uint8_t version)
+{
+  switch (version)
+  {
+    case 0:
+    {
+      float vxSize = 0;
+      in >> vxSize;
+      setVoxelProperties(vxSize);
+
+      insertionOptions.readFromStream(in);
+      renderOptions.readFromStream(in);
+      in >> scans_inserted_;
+
+      const auto nCells = in.ReadAs<uint64_t>();
+      cells_.reserve(nCells);
+      for (uint64_t i = 0; i < nCells; i++)
+      {
+        global_index3d_t idx;
+        in >> idx.cx >> idx.cy >> idx.cz;
+        Cell c;
+        for (float& v : c.mean)
+        {
+          in >> v;
+        }
+        for (float& v : c.scatter)
+        {
+          in >> v;
+        }
+        in >> c.w_sum >> c.w2_sum;
+        for (float& v : c.rep)
+        {
+          in >> v;
+        }
+        in >> c.rep_d2 >> c.points >> c.scans;
+
+        // Models are not stored, but derived:
+        updateModel(idx, c);
+        cells_[idx] = c;
+      }
+      invalidateCaches();
+    }
+    break;
+    default:
+      MRPT_THROW_UNKNOWN_SERIALIZATION_VERSION(version);
+  };
+}
+
+// =====================================
+// Construction
+// =====================================
+
+VoxelStatsMap::VoxelStatsMap(float voxel_size) { setVoxelProperties(voxel_size); }
+
+VoxelStatsMap::~VoxelStatsMap() = default;
+
+void VoxelStatsMap::setVoxelProperties(float voxel_size)
+{
+  ASSERT_GT_(voxel_size, .0f);
+  voxel_size_                = voxel_size;
+  creationOptions.voxel_size = voxel_size;
+  this->clear();
+}
+
+void VoxelStatsMap::internal_clear()
+{
+  cells_.clear();
+  scans_inserted_ = 0;
+  invalidateCaches();
+}
+
+void VoxelStatsMap::invalidateCaches()
+{
+  cachedPoints_.reset();
+  cachedBoundingBox_.reset();
+}
+
+uint32_t VoxelStatsMap::effectiveMinScans() const
+{
+  // A new map is usable from its second scan: cells need at most as many
+  // scans as the map has received.
+  return std::max<uint32_t>(1, std::min(insertionOptions.min_scans_active, scans_inserted_));
+}
+
+// =====================================
+// Cell models
+// =====================================
+
+void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
+{
+  c.dirty = false;
+
+  auto& r = c.ref;
+
+  const auto center = globalIdxToCenter(idx);
+  r.mean            = mrpt::math::TPoint3Df(
+                 static_cast<float>(center.x + c.mean[0]), static_cast<float>(center.y + c.mean[1]),
+                 static_cast<float>(center.z + c.mean[2]));
+  r.model = mp2p_icp::CellModel::Inactive;
+
+  const auto cov = cellCovariance(c);
+  if (!cov)
+  {
+    return;
+  }
+  const Eigen::Matrix3d& C = *cov;
+  r.cov[0]                 = static_cast<float>(C(0, 0));
+  r.cov[1]                 = static_cast<float>(C(0, 1));
+  r.cov[2]                 = static_cast<float>(C(0, 2));
+  r.cov[3]                 = static_cast<float>(C(1, 1));
+  r.cov[4]                 = static_cast<float>(C(1, 2));
+  r.cov[5]                 = static_cast<float>(C(2, 2));
+
+  if (c.points < insertionOptions.min_points_active)
+  {
+    return;
+  }
+
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es;
+  es.computeDirect(C);
+  const Eigen::Vector3d& ev      = es.eigenvalues();  // ascending
+  const double           lambda0 = std::max(ev[0], 0.0);
+
+  const double tau2    = mrpt::square(insertionOptions.plane_max_thickness);
+  const bool   thin    = !(lambda0 - PLANE_THICKNESS_EPSILON > tau2);
+  const double ratio   = insertionOptions.plane_min_ratio;
+  const bool   spread  = !(ratio > 0) || ev[1] > ratio * lambda0;
+  const bool   isPlane = thin && spread;
+
+  if (isPlane)
+  {
+    const Eigen::Vector3d n = es.eigenvectors().col(0);
+    r.normal = {static_cast<float>(n.x()), static_cast<float>(n.y()), static_cast<float>(n.z())};
+    r.thickness2 = static_cast<float>(lambda0);
+    r.model      = mp2p_icp::CellModel::Plane;
+  }
+  else
+  {
+    r.thickness2 = static_cast<float>(lambda0);
+    r.model      = mp2p_icp::CellModel::Gaussian;
+  }
+}
+
+// =====================================
+// Insertion
+// =====================================
+
+void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
+{
+  const bool byExtent = insertionOptions.remove_cells_farther_than > 0;
+  const bool byCount = insertionOptions.max_cells > 0 && cells_.size() > insertionOptions.max_cells;
+  if (!byExtent && !byCount)
+  {
+    return;
+  }
+
+  const auto center    = coordToGlobalIdx(robotPosition.x, robotPosition.y, robotPosition.z);
+  const auto chebyshev = [&center](const global_index3d_t& i)
+  {
+    return std::max(
+        {std::abs(i.cx - center.cx), std::abs(i.cy - center.cy), std::abs(i.cz - center.cz)});
+  };
+
+  int maxDist = std::numeric_limits<int>::max();
+  if (byExtent)
+  {
+    maxDist = static_cast<int>(std::ceil(insertionOptions.remove_cells_farther_than / voxel_size_));
+  }
+  if (byCount)
+  {
+    // The n-th smallest distance keeps this a function of the contents and
+    // the position only, not of the insertion order.
+    std::vector<int> dists;
+    dists.reserve(cells_.size());
+    for (const auto& [idx, c] : cells_)
+    {
+      dists.push_back(chebyshev(idx));
+    }
+    const size_t keep = insertionOptions.max_cells;
+    std::nth_element(dists.begin(), dists.begin() + static_cast<std::ptrdiff_t>(keep), dists.end());
+    maxDist = std::min(maxDist, dists[keep]);
+  }
+
+  for (auto it = cells_.begin(); it != cells_.end();)
+  {
+    if (chebyshev(it->first) > maxDist)
+    {
+      it = cells_.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+}
+
+void VoxelStatsMap::insertPointsAsScan(
+    const mrpt::poses::CPose3D& cloudPose, const float* xs, const float* ys, const float* zs,
+    size_t n, const mrpt::math::TPoint3D& robotPosition)
+{
+  pruneFarCells(robotPosition);
+  invalidateCaches();
+
+  if (n == 0)
+  {
+    return;
+  }
+
+  // 1/3: group the scan points by cell, in order of first appearance.
+  std::vector<ScanGroup>                                            groups;
+  tsl::robin_map<global_index3d_t, uint32_t, index3d_hash<int32_t>> groupOf;
+  groupOf.reserve(n / 4 + 16);
+
+  for (size_t i = 0; i < n; i++)
+  {
+    double gx = 0;
+    double gy = 0;
+    double gz = 0;
+    cloudPose.composePoint(xs[i], ys[i], zs[i], gx, gy, gz);
+    const auto idx = coordToGlobalIdx(gx, gy, gz);
+
+    auto [it, isNew] = groupOf.try_emplace(idx, static_cast<uint32_t>(groups.size()));
+    if (isNew)
+    {
+      groups.emplace_back().idx = idx;
+    }
+    auto&      g = groups[it->second];
+    const auto c = globalIdxToCenter(idx);
+    g.add(gx - c.x, gy - c.y, gz - c.z);
+  }
+
+  // 2/3: create the new cells. Nothing is inserted after this, so the cell
+  // pointers stay valid during the parallel updates below.
+  for (const auto& g : groups)
+  {
+    cells_.try_emplace(g.idx);
+  }
+  std::vector<Cell*> cellPtrs(groups.size());
+  for (size_t k = 0; k < groups.size(); k++)
+  {
+    cellPtrs[k] = &cells_.find(groups[k].idx).value();
+  }
+
+  // 3/3: statistics and models, one cell per task:
+  const bool   equalWeight = insertionOptions.equal_weight_per_scan;
+  const double maxScans    = insertionOptions.max_scans_per_cell;
+
+  const auto lambdaUpdate = [&](size_t k)
+  {
+    Cell& c = *cellPtrs[k];
+    mergeGroup(c, groups[k], equalWeight, maxScans);
+    updateModel(groups[k].idx, c);
+  };
+
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+  tbb::parallel_for(
+      tbb::blocked_range<size_t>(0, groups.size(), CELL_GRAIN_SIZE),
+      [&](const tbb::blocked_range<size_t>& r)
+      {
+        for (size_t k = r.begin(); k < r.end(); k++)
+        {
+          lambdaUpdate(k);
+        }
+      });
+#else
+  for (size_t k = 0; k < groups.size(); k++)
+  {
+    lambdaUpdate(k);
+  }
+#endif
+
+  scans_inserted_++;
+}
+
+void VoxelStatsMap::insertScan(
+    const mrpt::maps::CPointsMap& pts, const mrpt::poses::CPose3D& cloudPose,
+    const mrpt::math::TPoint3D& robotPosition)
+{
+  const auto& xs = pts.getPointsBufferRef_x();
+  const auto& ys = pts.getPointsBufferRef_y();
+  const auto& zs = pts.getPointsBufferRef_z();
+  insertPointsAsScan(cloudPose, xs.data(), ys.data(), zs.data(), xs.size(), robotPosition);
+}
+
+bool VoxelStatsMap::internal_insertObservation(
+    const mrpt::obs::CObservation& obs, const std::optional<const mrpt::poses::CPose3D>& robotPose)
+{
+  MRPT_START
+
+  mrpt::poses::CPose3D robotPose3D;
+  if (robotPose)
+  {
+    robotPose3D = *robotPose;
+  }
+
+  if (IS_CLASS(obs, mrpt::obs::CObservationPointCloud))
+  {
+    const auto& o = dynamic_cast<const mrpt::obs::CObservationPointCloud&>(obs);
+    if (!o.pointcloud)
+    {
+      return false;
+    }
+    // The cloud is in the sensor frame:
+    insertScan(*o.pointcloud, robotPose3D + o.sensorPose, robotPose3D.translation());
+    return true;
+  }
+
+  return false;
+
+  MRPT_END
+}
+
+// =====================================
+// Queries
+// =====================================
+
+mp2p_icp::NearestCellCapable::CellQuery VoxelStatsMap::nn_search_cell(
+    const mrpt::math::TPoint3Df& p, bool neighbor_fallback) const
+{
+  CellQuery  q;
+  const auto idx = coordToGlobalIdx(p.x, p.y, p.z);
+
+  if (auto it = cells_.find(idx); it != cells_.end())
+  {
+    q.supported = true;
+    if (isActive(it->second))
+    {
+      q.cell = &it->second.ref;
+      return q;
+    }
+  }
+  if (!neighbor_fallback)
+  {
+    return q;
+  }
+
+  // The closest active neighbor, by distance to its mean, within one cell
+  // diagonal of the query:
+  float bestD = 3 * voxel_size_ * voxel_size_;
+  for (const auto& o : neighborOffsets())
+  {
+    auto it = cells_.find(idx + o);
+    if (it == cells_.end())
+    {
+      continue;
+    }
+    q.supported = true;
+    if (!isActive(it->second))
+    {
+      continue;
+    }
+    const float d = (it->second.ref.mean - p).sqrNorm();
+    if (d < bestD)
+    {
+      bestD  = d;
+      q.cell = &it->second.ref;
+    }
+  }
+  return q;
+}
+
+std::optional<VoxelStatsMap::CellStats> VoxelStatsMap::cellStats(const global_index3d_t& idx) const
+{
+  auto it = cells_.find(idx);
+  if (it == cells_.end())
+  {
+    return {};
+  }
+  const Cell& c      = it->second;
+  const auto  center = globalIdxToCenter(idx);
+
+  CellStats s;
+  s.mean           = {center.x + c.mean[0], center.y + c.mean[1], center.z + c.mean[2]};
+  s.representative = {center.x + c.rep[0], center.y + c.rep[1], center.z + c.rep[2]};
+  if (const auto cov = cellCovariance(c); cov)
+  {
+    s.cov = mrpt::math::CMatrixDouble33(*cov);
+  }
+  s.points = c.points;
+  s.scans  = c.scans;
+  s.model  = c.ref.model;
+  return s;
+}
+
+void VoxelStatsMap::visitAllCells(
+    const std::function<void(const global_index3d_t&, const Cell&)>& f) const
+{
+  for (const auto& [idx, c] : cells_)
+  {
+    f(idx, c);
+  }
+}
+
+// =====================================
+// CMetricMap interface
+// =====================================
+
+bool VoxelStatsMap::isEmpty() const { return cells_.empty(); }
+
+std::string VoxelStatsMap::asString() const
+{
+  size_t planes    = 0;
+  size_t gaussians = 0;
+  for (const auto& [idx, c] : cells_)
+  {
+    if (!isActive(c))
+    {
+      continue;
+    }
+    if (c.ref.model == mp2p_icp::CellModel::Plane)
+    {
+      planes++;
+    }
+    else
+    {
+      gaussians++;
+    }
+  }
+  return mrpt::format(
+      "VoxelStatsMap, voxel_size=%.03f cells=%zu (active: %zu planes, %zu Gaussians) scans=%u",
+      voxel_size_, cells_.size(), planes, gaussians, scans_inserted_);
+}
+
+mrpt::math::TBoundingBoxf VoxelStatsMap::boundingBox() const
+{
+  if (!cachedBoundingBox_)
+  {
+    if (cells_.empty())
+    {
+      cachedBoundingBox_.emplace();
+      cachedBoundingBox_->min = {0, 0, 0};
+      cachedBoundingBox_->max = {0, 0, 0};
+    }
+    else
+    {
+      cachedBoundingBox_ = mrpt::math::TBoundingBoxf::PlusMinusInfinity();
+      const auto h       = static_cast<float>(0.5 * voxel_size_);
+      for (const auto& [idx, c] : cells_)
+      {
+        const auto ct = globalIdxToCenter(idx).cast<float>();
+        cachedBoundingBox_->updateWithPoint({ct.x - h, ct.y - h, ct.z - h});
+        cachedBoundingBox_->updateWithPoint({ct.x + h, ct.y + h, ct.z + h});
+      }
+    }
+  }
+  return *cachedBoundingBox_;
+}
+
+const mrpt::maps::CSimplePointsMap* VoxelStatsMap::getAsSimplePointsMap() const
+{
+  if (!cachedPoints_)
+  {
+    cachedPoints_ = mrpt::maps::CSimplePointsMap::Create();
+    cachedPoints_->reserve(cells_.size());
+    for (const auto& [idx, c] : cells_)
+    {
+      if (isActive(c))
+      {
+        cachedPoints_->insertPointFast(c.ref.mean.x, c.ref.mean.y, c.ref.mean.z);
+      }
+    }
+    cachedPoints_->mark_as_modified();
+  }
+  return cachedPoints_.get();
+}
+
+void VoxelStatsMap::getVisualizationInto(mrpt::viz::CSetOfObjects& outObj) const
+{
+  if (!genericMapParams.enableSaveAs3DObject)
+  {
+    return;
+  }
+
+  auto obj = mrpt::viz::CPointCloudColoured::Create();
+  obj->setPointSize(renderOptions.point_size);
+  for (const auto& [idx, c] : cells_)
+  {
+    if (!isActive(c))
+    {
+      continue;
+    }
+    const auto& col = c.ref.model == mp2p_icp::CellModel::Plane ? renderOptions.plane_color
+                                                                : renderOptions.gaussian_color;
+    obj->push_back(c.ref.mean.x, c.ref.mean.y, c.ref.mean.z, col.R, col.G, col.B);
+  }
+  outObj.insert(obj);
+}
+
+void VoxelStatsMap::saveMetricMapRepresentationToFile(const std::string& filNamePrefix) const
+{
+  getAsSimplePointsMap()->saveMetricMapRepresentationToFile(filNamePrefix + "_cells");
+}
+
+double VoxelStatsMap::internal_computeObservationLikelihood(
+    [[maybe_unused]] const mrpt::obs::CObservation& obs,
+    [[maybe_unused]] const mrpt::poses::CPose3D&    takenFrom) const
+{
+  return 0;
+}
+
+bool VoxelStatsMap::internal_canComputeObservationLikelihood(
+    [[maybe_unused]] const mrpt::obs::CObservation& obs) const
+{
+  return false;
+}
+
+// =====================================
+// Options
+// =====================================
+
+std::map<std::string, mrpt::config::CLoadableOptions*> VoxelStatsMap::optionsByName()
+{
+  return {
+      {"creationOptions", &creationOptions},
+      {"insertionOptions", &insertionOptions},
+      {"renderOptions", &renderOptions},
+  };
+}
+
+bool VoxelStatsMap::trySetCreationOptions(
+    const mrpt::config::CConfigFileBase& cfg, const std::string& section)
+{
+  TCreationOptions newOpts = creationOptions;
+  newOpts.loadFromConfigFile(cfg, section);
+  if (newOpts.voxel_size != creationOptions.voxel_size)
+  {
+    if (!isEmpty())
+    {
+      return false;
+    }
+    setVoxelProperties(newOpts.voxel_size);
+  }
+  return true;
+}
+
+void VoxelStatsMap::TCreationOptions::loadFromConfigFile(
+    const mrpt::config::CConfigFileBase& c, const std::string& s)
+{
+  MRPT_LOAD_CONFIG_VAR(voxel_size, float, c, s);
+}
+
+void VoxelStatsMap::TCreationOptions::dumpToTextStream(std::ostream& out) const
+{
+  out << "\n------ [VoxelStatsMap::TCreationOptions] ------- \n\n";
+  LOADABLEOPTS_DUMP_VAR(voxel_size, float);
+}
+
+void VoxelStatsMap::TInsertionOptions::loadFromConfigFile(
+    const mrpt::config::CConfigFileBase& c, const std::string& s)
+{
+  MRPT_LOAD_CONFIG_VAR(equal_weight_per_scan, bool, c, s);
+  min_scans_active = static_cast<uint32_t>(
+      std::max(1, c.read_int(s, "min_scans_active", static_cast<int>(min_scans_active))));
+  min_points_active = static_cast<uint32_t>(
+      std::max(2, c.read_int(s, "min_points_active", static_cast<int>(min_points_active))));
+  MRPT_LOAD_CONFIG_VAR(plane_max_thickness, double, c, s);
+  MRPT_LOAD_CONFIG_VAR(plane_min_ratio, double, c, s);
+  MRPT_LOAD_CONFIG_VAR(max_scans_per_cell, double, c, s);
+  MRPT_LOAD_CONFIG_VAR(remove_cells_farther_than, double, c, s);
+  max_cells = static_cast<uint64_t>(c.read_double(s, "max_cells", static_cast<double>(max_cells)));
+}
+
+void VoxelStatsMap::TInsertionOptions::dumpToTextStream(std::ostream& out) const
+{
+  out << "\n------ [VoxelStatsMap::TInsertionOptions] ------- \n\n";
+  LOADABLEOPTS_DUMP_VAR(equal_weight_per_scan, bool);
+  out << mrpt::format("min_scans_active = %u\n", min_scans_active);
+  out << mrpt::format("min_points_active = %u\n", min_points_active);
+  LOADABLEOPTS_DUMP_VAR(plane_max_thickness, double);
+  LOADABLEOPTS_DUMP_VAR(plane_min_ratio, double);
+  LOADABLEOPTS_DUMP_VAR(max_scans_per_cell, double);
+  LOADABLEOPTS_DUMP_VAR(remove_cells_farther_than, double);
+  out << mrpt::format("max_cells = %lu\n", static_cast<unsigned long>(max_cells));
+}
+
+void VoxelStatsMap::TInsertionOptions::writeToStream(mrpt::serialization::CArchive& out) const
+{
+  const int8_t version = 0;
+  out << version;
+  out << equal_weight_per_scan << min_scans_active << min_points_active << plane_max_thickness
+      << plane_min_ratio << max_scans_per_cell << remove_cells_farther_than << max_cells;
+}
+
+void VoxelStatsMap::TInsertionOptions::readFromStream(mrpt::serialization::CArchive& in)
+{
+  int8_t version = 0;
+  in >> version;
+  switch (version)
+  {
+    case 0:
+      in >> equal_weight_per_scan >> min_scans_active >> min_points_active >> plane_max_thickness >>
+          plane_min_ratio >> max_scans_per_cell >> remove_cells_farther_than >> max_cells;
+      break;
+    default:
+      MRPT_THROW_UNKNOWN_SERIALIZATION_VERSION(version);
+  }
+}
+
+void VoxelStatsMap::TRenderOptions::loadFromConfigFile(
+    const mrpt::config::CConfigFileBase& c, const std::string& s)
+{
+  MRPT_LOAD_CONFIG_VAR(point_size, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(plane_color.R, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(plane_color.G, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(plane_color.B, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(gaussian_color.R, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(gaussian_color.G, float, c, s);
+  MRPT_LOAD_CONFIG_VAR(gaussian_color.B, float, c, s);
+}
+
+void VoxelStatsMap::TRenderOptions::dumpToTextStream(std::ostream& out) const
+{
+  out << "\n------ [VoxelStatsMap::TRenderOptions] ------- \n\n";
+  LOADABLEOPTS_DUMP_VAR(point_size, float);
+  LOADABLEOPTS_DUMP_VAR(plane_color.R, float);
+  LOADABLEOPTS_DUMP_VAR(plane_color.G, float);
+  LOADABLEOPTS_DUMP_VAR(plane_color.B, float);
+  LOADABLEOPTS_DUMP_VAR(gaussian_color.R, float);
+  LOADABLEOPTS_DUMP_VAR(gaussian_color.G, float);
+  LOADABLEOPTS_DUMP_VAR(gaussian_color.B, float);
+}
+
+void VoxelStatsMap::TRenderOptions::writeToStream(mrpt::serialization::CArchive& out) const
+{
+  const int8_t version = 0;
+  out << version;
+  out << point_size << plane_color.R << plane_color.G << plane_color.B << gaussian_color.R
+      << gaussian_color.G << gaussian_color.B;
+}
+
+void VoxelStatsMap::TRenderOptions::readFromStream(mrpt::serialization::CArchive& in)
+{
+  int8_t version = 0;
+  in >> version;
+  switch (version)
+  {
+    case 0:
+      in >> point_size >> plane_color.R >> plane_color.G >> plane_color.B >> gaussian_color.R >>
+          gaussian_color.G >> gaussian_color.B;
+      break;
+    default:
+      MRPT_THROW_UNKNOWN_SERIALIZATION_VERSION(version);
+  }
+}
