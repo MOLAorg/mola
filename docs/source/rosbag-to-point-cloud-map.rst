@@ -166,4 +166,5 @@ Can I build the same map on my own computer?
    <div class="mc-related">
      <a href="camera-calibration-online.html"><strong>Camera calibration</strong><span>Get the camera intrinsics from a video of a pattern, or with no pattern at all.</span></a>
      <a href="lidar-camera-calibration-online.html"><strong>LiDAR-camera calibration</strong><span>Find where the camera sits relative to the LiDAR, from a ROS bag of a target board.</span></a>
+     <a href="multi-lidar-calibration-online.html"><strong>Multi-LiDAR calibration and time sync</strong><span>Calibrate LiDAR to LiDAR and sync every sensor, from a few minutes of driving.</span></a>
    </div>

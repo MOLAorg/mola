@@ -891,6 +891,14 @@ parameter table mirrors the launch arguments and env vars defined in
 of `mola_lidar_odometry/agents.md`. Headings are unnumbered: link sections
 with `:ref:` to their `mola_ros2_cookbook_*` anchor, never by number.
 
+**Images in the docs**: do not commit new images (figures, screenshots, social
+cards) or videos to this repo. Add them to `docs-assets/mola/` of the
+`MRPT/mrpt.github.io` repo (social cards in `docs-assets/mola/social/`) and
+reference them by absolute URL, `https://mrpt.github.io/docs-assets/mola/<file>`,
+also in `:og:image:`. Figures as WebP; social cards as 1200x630 JPG. Never
+overwrite a published file there: add a new name (e.g. `_v2`). Push the image
+before merging the page that uses it.
+
 ## Compatibility gates
 
 Last checked 2026-11-30, against the binary sync of humble, jazzy, kilted (active until its EOL is

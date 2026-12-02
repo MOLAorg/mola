@@ -232,5 +232,6 @@ How do I use the result with my LiDAR?
 
    <div class="mc-related">
      <a href="lidar-camera-calibration-online.html"><strong>LiDAR-camera calibration</strong><span>Find where the camera sits relative to the LiDAR, from a ROS bag of a target board.</span></a>
+     <a href="multi-lidar-calibration-online.html"><strong>Multi-LiDAR calibration and time sync</strong><span>Calibrate LiDAR to LiDAR and sync every sensor, from a few minutes of driving.</span></a>
      <a href="rosbag-to-point-cloud-map.html"><strong>ROS bag to 3D map</strong><span>Upload a LiDAR recording and get a point cloud map with LiDAR SLAM.</span></a>
    </div>

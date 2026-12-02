@@ -125,6 +125,10 @@ The calibration tool is proprietary and runs only in MOLA cloud. Every
 :ref:`MOLA Pro <pricing>` license includes a MOLA cloud Pro account for the organization, with
 a monthly token allowance.
 
+**Available now, without a target:** the pose of each LiDAR relative to another one, and the time
+offsets of every LiDAR, IMU, wheel odometry and camera, from a few minutes of driving. See
+:ref:`multi-lidar calibration and time sync <multi-lidar-calibration-online>`.
+
 **Coming soon, for Pro accounts:** calibrating every LiDAR, camera, IMU and GNSS antenna of a
 vehicle at once, without a target, from a drive in circles and figure-eights.
 
@@ -165,5 +169,6 @@ How do I use the result in ROS 2?
 
    <div class="mc-related">
      <a href="camera-calibration-online.html"><strong>Camera calibration</strong><span>Get the camera intrinsics from a video of a pattern, or with no pattern at all.</span></a>
+     <a href="multi-lidar-calibration-online.html"><strong>Multi-LiDAR calibration and time sync</strong><span>Calibrate LiDAR to LiDAR and sync every sensor, from a few minutes of driving.</span></a>
      <a href="rosbag-to-point-cloud-map.html"><strong>ROS bag to 3D map</strong><span>Upload a LiDAR recording and get a point cloud map with LiDAR SLAM.</span></a>
    </div>

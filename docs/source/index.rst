@@ -94,6 +94,7 @@
   Build a map from a ROS bag <rosbag-to-point-cloud-map>
   Camera calibration <camera-calibration-online>
   LiDAR-camera calibration <lidar-camera-calibration-online>
+  Multi-LiDAR calibration and time sync <multi-lidar-calibration-online>
 
 .. toctree::
   :maxdepth: 2
