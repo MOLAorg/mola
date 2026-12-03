@@ -23,6 +23,7 @@
 #include <mola_kernel/interfaces/RawDataConsumer.h>
 #include <mrpt/containers/yaml.h>
 #include <mrpt/core/Clock.h>
+#include <mrpt/math/TPoint3D.h>
 #include <mrpt/math/TTwist3D.h>
 #include <mrpt/obs/obs_frwds.h>
 #include <mrpt/poses/CPose3DInterpolator.h>
@@ -32,6 +33,7 @@
 #include <mrpt/topography/data_types.h>
 
 #include <future>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -61,6 +63,25 @@ struct NavState
   mrpt::math::CMatrixDouble66 twist_inv_cov;
 
   std::string asString() const;
+};
+
+/** The direction of gravity estimated by a NavStateFilter, see
+ *  NavStateFilter::estimated_gravity_up().
+ *
+ * \ingroup mola_kernel_interfaces_grp */
+struct GravityUpEstimate
+{
+  GravityUpEstimate() = default;
+
+  /** Unit vector pointing up (opposite to gravity), in the requested frame. */
+  mrpt::math::TVector3D up = {0, 0, 1};
+
+  /** Standard deviation [rad] of the direction of `up` (the largest one of its
+   *  two tilt axes). */
+  double sigma = 0;
+
+  /** Time of the newest data the estimate is based on. */
+  mrpt::Clock::time_point timestamp;
 };
 
 /** Virtual API for kinematic state filtering algorithms,
@@ -212,6 +233,21 @@ class NavStateFilter : public mola::ExecutableBase, public RawDataConsumer
    */
   virtual void reset_motion() { reset(); }
 
+  /** (Optional virtual method) The direction of gravity as estimated by this
+   *  filter (e.g. from IMU preintegration), as an "up" unit vector expressed in
+   *  `frame_id`: its reference frame, or one of its odometry frames, as in
+   *  estimated_navstate(). This is the vertical of that frame as the estimator
+   *  sees it, so a front end can level its own registrations against it.
+   *
+   *  Returns std::nullopt if the estimator does not estimate gravity, has no
+   *  estimate yet, or does not know `frame_id`. The default returns nothing.
+   */
+  virtual std::optional<GravityUpEstimate> estimated_gravity_up(
+      [[maybe_unused]] const std::string& frame_id) const
+  {
+    return std::nullopt;  // Default: not implemented.
+  }
+
  private:
   /// A list of one or multiple MOLA **module names** to which to subscribe
   std::set<std::string> navstate_source_names_;
@@ -232,5 +268,9 @@ class NavStateFilter : public mola::ExecutableBase, public RawDataConsumer
 /// Can be used to detect the existence of the reset_motion() method, a reset
 /// that keeps the reference frames (see its docs).
 #define MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION
+
+/// Can be used to detect the existence of the estimated_gravity_up() method and
+/// the mola::GravityUpEstimate struct.
+#define MOLA_KERNEL_NAVSTATE_FILTER_HAS_GRAVITY_UP
 
 }  // namespace mola

@@ -700,6 +700,7 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME` | `interfaces/NavStateFilter.h` | `transform_frame()` |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `interfaces/NavStateFilter.h` | `fuse_pose_deferred()`: a pose whose covariance is a future |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
+| `MOLA_KERNEL_NAVSTATE_FILTER_HAS_GRAVITY_UP` | `interfaces/NavStateFilter.h` | `estimated_gravity_up()`: the estimated gravity "up" direction in a given frame, with its sigma (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT` | `interfaces/SharedKeyframeMap.h` | `keyframe_map_snapshot()`: read access to the keyframes of a central map and their current poses (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA` | `interfaces/SharedKeyframeMap.h` | `set_keyframe_metadata()`: per-keyframe metadata entries the central map saves with its keyframes (optional: default returns false) |
 | `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` | CMake (PUBLIC) | `IncrementalPointCloud` is functional (always defined now) |
