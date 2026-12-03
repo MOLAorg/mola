@@ -27,7 +27,9 @@
 #include <Eigen/Dense>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <map>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -401,6 +403,53 @@ void test_max_scans_per_cell()
   ASSERT_NEAR_(st->mean.x, 0.2, 1e-6);
   std::cout << "test_max_scans_per_cell: OK\n";
 }
+
+// The cell ceiling keeps exactly the nearest cells, points that cannot be
+// indexed are skipped, and the forgetting cap needs unit scan weights.
+void test_limits_and_guards()
+{
+  {
+    mola::VoxelStatsMap m(VOXEL);
+    m.insertionOptions.max_cells = 2;
+    auto pc                      = mrpt::maps::CSimplePointsMap::Create();
+    pc->insertPointFast(0.25f, 0.25f, 0.25f);  // Chebyshev distance 0
+    pc->insertPointFast(1.25f, 0.25f, 0.25f);  // 2
+    pc->insertPointFast(2.25f, 0.25f, 0.25f);  // 4
+    insert(m, *pc);
+    ASSERT_EQUAL_(m.cells().size(), 3U);
+    // Limits apply at the start of the next insertion:
+    insert(m, *mrpt::maps::CSimplePointsMap::Create());
+    ASSERT_EQUAL_(m.cells().size(), 2U);
+    ASSERT_(m.cellStats(idx_t(4, 0, 0)) == std::nullopt);
+  }
+  {
+    mola::VoxelStatsMap m(VOXEL);
+    auto                pc = mrpt::maps::CSimplePointsMap::Create();
+    pc->insertPointFast(0.25f, 0.25f, 0.25f);
+    pc->insertPointFast(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    pc->insertPointFast(1e30f, 0.0f, 0.0f);
+    insert(m, *pc);
+    ASSERT_EQUAL_(m.cells().size(), 1U);
+    ASSERT_(
+        m.nn_search_cell({std::numeric_limits<float>::quiet_NaN(), 0, 0}, true).cell == nullptr);
+  }
+  {
+    mola::VoxelStatsMap m(VOXEL);
+    m.insertionOptions.equal_weight_per_scan = false;
+    m.insertionOptions.max_scans_per_cell    = 2;
+    bool thrown                              = false;
+    try
+    {
+      insert(m, *mrpt::maps::CSimplePointsMap::Create());
+    }
+    catch (const std::exception&)
+    {
+      thrown = true;
+    }
+    ASSERT_(thrown);
+  }
+  std::cout << "test_limits_and_guards: OK\n";
+}
 }  // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
@@ -414,6 +463,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_neighbor_fallback();
     test_observation_pruning_serialization();
     test_max_scans_per_cell();
+    test_limits_and_guards();
     return 0;
   }
   catch (const std::exception& e)

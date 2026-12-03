@@ -32,6 +32,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <vector>
 
 #if defined(MOLA_METRIC_MAPS_USE_TBB)
@@ -196,6 +198,7 @@ std::ostream* insertionStream()
 }
 
 std::atomic<uint64_t> insertionCallCounter{0};
+std::mutex            insertionStreamMtx;
 
 /// Fixed visiting order of the 26 neighbors, so ties resolve the same way.
 const std::array<VoxelStatsMap::global_index3d_t, 26>& neighborOffsets()
@@ -386,7 +389,10 @@ uint32_t VoxelStatsMap::effectiveMinScans() const
 {
   // A new map is usable from its second scan: cells need at most as many
   // scans as the map has received.
-  return std::max<uint32_t>(1, std::min(insertionOptions.min_scans_active, scans_inserted_));
+  // Cell::scans saturates at 65535, so a larger threshold could never be met.
+  const uint32_t bound = std::min<uint32_t>(
+      {insertionOptions.min_scans_active, scans_inserted_, std::numeric_limits<uint16_t>::max()});
+  return std::max<uint32_t>(1, bound);
 }
 
 // =====================================
@@ -461,31 +467,38 @@ void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
     return;
   }
 
+  if (!isIndexable(robotPosition.x, robotPosition.y, robotPosition.z))
+  {
+    return;
+  }
   const auto center    = coordToGlobalIdx(robotPosition.x, robotPosition.y, robotPosition.z);
   const auto chebyshev = [&center](const global_index3d_t& i)
   {
-    return std::max(
-        {std::abs(i.cx - center.cx), std::abs(i.cy - center.cy), std::abs(i.cz - center.cz)});
+    const auto d = [](int32_t a, int32_t b)
+    { return std::abs(static_cast<int64_t>(a) - static_cast<int64_t>(b)); };
+    return std::max({d(i.cx, center.cx), d(i.cy, center.cy), d(i.cz, center.cz)});
   };
 
-  int maxDist = std::numeric_limits<int>::max();
+  int64_t maxDist = std::numeric_limits<int64_t>::max();
   if (byExtent)
   {
-    maxDist = static_cast<int>(std::ceil(insertionOptions.remove_cells_farther_than / voxel_size_));
+    maxDist = static_cast<int64_t>(
+        std::ceil(insertionOptions.remove_cells_farther_than / static_cast<double>(voxel_size_)));
   }
   if (byCount)
   {
     // The n-th smallest distance keeps this a function of the contents and
     // the position only, not of the insertion order.
-    std::vector<int> dists;
+    std::vector<int64_t> dists;
     dists.reserve(cells_.size());
     for (const auto& [idx, c] : cells_)
     {
       dists.push_back(chebyshev(idx));
     }
-    const size_t keep = insertionOptions.max_cells;
-    std::nth_element(dists.begin(), dists.begin() + static_cast<std::ptrdiff_t>(keep), dists.end());
-    maxDist = std::min(maxDist, dists[keep]);
+    // Keep the max_cells nearest (and any tied with the last of them):
+    const size_t last = insertionOptions.max_cells - 1;
+    std::nth_element(dists.begin(), dists.begin() + static_cast<std::ptrdiff_t>(last), dists.end());
+    maxDist = std::min(maxDist, dists[last]);
   }
 
   for (auto it = cells_.begin(); it != cells_.end();)
@@ -505,6 +518,10 @@ void VoxelStatsMap::insertPointsAsScan(
     const mrpt::poses::CPose3D& cloudPose, const float* xs, const float* ys, const float* zs,
     size_t n, const mrpt::math::TPoint3D& robotPosition)
 {
+  ASSERTMSG_(
+      insertionOptions.equal_weight_per_scan || !(insertionOptions.max_scans_per_cell > 0),
+      "VoxelStatsMap: max_scans_per_cell counts scans, so it needs equal_weight_per_scan=true");
+
   pruneFarCells(robotPosition);
   invalidateCaches();
 
@@ -524,6 +541,10 @@ void VoxelStatsMap::insertPointsAsScan(
     double gy = 0;
     double gz = 0;
     cloudPose.composePoint(xs[i], ys[i], zs[i], gx, gy, gz);
+    if (!isIndexable(gx, gy, gz))
+    {
+      continue;
+    }
     const auto idx = coordToGlobalIdx(gx, gy, gz);
 
     auto [it, isNew] = groupOf.try_emplace(idx, static_cast<uint32_t>(groups.size()));
@@ -604,10 +625,14 @@ void VoxelStatsMap::insertPointsAsScan(
         nNearPl += isPlane ? 1 : 0;
       }
     }
-    *dbg << insertionCallCounter++ << '\t' << scans_inserted_ << '\t' << robotPosition.x << '\t'
-         << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << groups.size() << '\t'
-         << nNew << '\t' << cells_.size() << '\t' << nActive << '\t' << nPlane << '\t'
-         << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\n';
+    // One row per insertion, kept whole if several maps write at once:
+    std::ostringstream row;
+    row << insertionCallCounter++ << '\t' << scans_inserted_ << '\t' << robotPosition.x << '\t'
+        << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << groups.size() << '\t'
+        << nNew << '\t' << cells_.size() << '\t' << nActive << '\t' << nPlane << '\t'
+        << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\n';
+    const std::lock_guard<std::mutex> lck(insertionStreamMtx);
+    *dbg << row.str();
   }
 }
 
@@ -656,7 +681,11 @@ bool VoxelStatsMap::internal_insertObservation(
 mp2p_icp::NearestCellCapable::CellQuery VoxelStatsMap::nn_search_cell(
     const mrpt::math::TPoint3Df& p, bool neighbor_fallback) const
 {
-  CellQuery  q;
+  CellQuery q;
+  if (!isIndexable(p.x, p.y, p.z))
+  {
+    return q;
+  }
   const auto idx = coordToGlobalIdx(p.x, p.y, p.z);
 
   if (auto it = cells_.find(idx); it != cells_.end())
@@ -788,9 +817,12 @@ mrpt::math::TBoundingBoxf VoxelStatsMap::boundingBox() const
 
 const mrpt::maps::CSimplePointsMap* VoxelStatsMap::getAsSimplePointsMap() const
 {
-  if (!cachedPoints_)
+  const std::pair<uint32_t, uint32_t> thresholds{
+      effectiveMinScans(), insertionOptions.min_points_active};
+  if (!cachedPoints_ || cachedPointsThresholds_ != thresholds)
   {
-    cachedPoints_ = mrpt::maps::CSimplePointsMap::Create();
+    cachedPointsThresholds_ = thresholds;
+    cachedPoints_           = mrpt::maps::CSimplePointsMap::Create();
     cachedPoints_->reserve(cells_.size());
     for (const auto& [idx, c] : cells_)
     {

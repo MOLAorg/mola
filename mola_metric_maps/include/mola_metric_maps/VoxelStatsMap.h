@@ -35,6 +35,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace mola
 {
@@ -58,7 +59,8 @@ namespace mola
  *
  * Diagnostics: if the environment variable `MOLA_VOXELSTATSMAP_FILE` names a
  * writable file, one line per inserted scan is appended with the cell counts
- * (active, planes, Gaussians, within 30 m). Off by default.
+ * (touched, new and total; active, planes and Gaussians overall; active and
+ * planes within 30 m of the robot). Off by default.
  *
  * It implements mp2p_icp::NearestCellCapable for mp2p_icp::Matcher_VoxelCell.
  *
@@ -97,7 +99,20 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /** @name Indices and coordinates
    *  @{ */
 
-  /// Index of the cell containing a point.
+  /// Largest cell index magnitude accepted (neighbor offsets and index
+  /// differences then stay far from int32 overflow).
+  static constexpr int32_t MAX_ABS_INDEX = int32_t(1) << 29;
+
+  /// Whether a point can be given a cell index: finite, and within
+  /// MAX_ABS_INDEX cells of the origin, so index arithmetic cannot overflow.
+  [[nodiscard]] bool isIndexable(double x, double y, double z) const
+  {
+    const double lim = static_cast<double>(MAX_ABS_INDEX) * voxel_size_;
+    return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::abs(x) < lim &&
+           std::abs(y) < lim && std::abs(z) < lim;
+  }
+
+  /// Index of the cell containing a point (see isIndexable()).
   [[nodiscard]] global_index3d_t coordToGlobalIdx(double x, double y, double z) const
   {
     return {
@@ -190,7 +205,8 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /// Whether a cell is offered to matchers.
   [[nodiscard]] bool isActive(const Cell& c) const
   {
-    return c.ref.model != mp2p_icp::CellModel::Inactive && c.scans >= effectiveMinScans();
+    return c.ref.model != mp2p_icp::CellModel::Inactive && c.scans >= effectiveMinScans() &&
+           c.points >= insertionOptions.min_points_active;
   }
 
   [[nodiscard]] const cells_map_t& cells() const { return cells_; }
@@ -279,15 +295,23 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
     double plane_min_ratio = 20.0;
 
     /** If >0, the weight of a cell's past is capped at this many scans, so
-     *  older scans fade. 0: no cap. */
+     *  older scans fade. 0: no cap. Requires `equal_weight_per_scan` (a
+     *  scan's weight is then one), checked at insertion. */
     double max_scans_per_cell = 0;
 
     /** If >0, cells farther than this (Chebyshev distance) [m] from the
-     *  robot are removed at each insertion. */
+     *  robot are removed. Both limits are applied at the start of each
+     *  insertion, so the cells the latest scan added stay until the next. */
     double remove_cells_farther_than = 0;
 
-    /** If >0, a ceiling on the number of cells; the farthest go first. */
+    /** If >0, a ceiling on the number of cells; the farthest go first (cells
+     *  tied at the cutoff distance are all kept). */
     uint64_t max_cells = 0;
+
+    /* The classification options (`min_points_active`, `plane_max_thickness`,
+     * `plane_min_ratio`) are applied when a cell's model is refreshed, i.e.
+     * when a scan touches it; `min_points_active` is also checked by
+     * isActive(). */
   };
   TInsertionOptions insertionOptions;
 
@@ -329,7 +353,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
 
   uint32_t scans_inserted_ = 0;
 
-  mutable mrpt::maps::CSimplePointsMap::Ptr        cachedPoints_;
+  mutable mrpt::maps::CSimplePointsMap::Ptr cachedPoints_;
+  /// The activity thresholds cachedPoints_ was built with.
+  mutable std::pair<uint32_t, uint32_t>            cachedPointsThresholds_{0, 0};
   mutable std::optional<mrpt::math::TBoundingBoxf> cachedBoundingBox_;
 
   void invalidateCaches();
