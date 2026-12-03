@@ -871,11 +871,18 @@ generator and fails the build on structural breakage (missing include, dangling
 reference, unreachable page). Sibling repos call it via `workflow_call` so their
 own PRs are checked against the real doc set.
 
-**Sensors and datasets page** (`docs/source/supported-sensors.rst`): its
-launcher tables are hand-written and must list every `mola-lo-{gui,cli}-*`
-wrapper in `mola_lidar_odometry/scripts/`. Update it in the same change that
-adds, renames or removes a wrapper (see "Dataset wrappers" in
-`mola_lidar_odometry/agents.md`).
+**Keeping the website in sync with the datasets.** Adding, renaming or removing
+a dataset profile in `mola_lidar_odometry` needs, in the same change set:
+the profile's header comment (its first paragraph is the dataset's row in the
+generated index), an entry in `TITLE_OVERRIDES` in
+`docs/generate_dataset_pages.py` when the title case of the profile name is not
+the dataset's real name, and an update of any hand-written page that names
+datasets (`docs/source/supported-sensors.rst` lists the generic launchers:
+`rosbag1`, `rosbag2`, `rawlog`, `ouster*`; `why-mola.rst` names a few
+datasets). The docs host rebuilds `develop` of every repo every 15 minutes:
+after the merge, check that `https://docs.mola-slam.org/latest/datasets/<name>.html`
+exists and appears in the index. Docs-only fixes to this repo go straight to
+`develop`, without a PR.
 
 **Consequence**: do not remove toctree entries from `docs/source/modules.rst` (or
 other `.rst` files) just because a package moved to a different repo — the entry will
