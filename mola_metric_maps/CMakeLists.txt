@@ -24,6 +24,19 @@ find_package(mola_common REQUIRED)
 find_package(mrpt_maps REQUIRED)
 find_package(mrpt_viz REQUIRED)
 find_package(mp2p_icp_map REQUIRED)
+
+# Compatibility gate: mola::VoxelStatsMap implements mp2p_icp::NearestCellCapable,
+# which an older, released mp2p_icp_map may not provide yet. Without it, the
+# class is not built (see "Compatibility gates" in agents.md).
+get_target_property(_mp2p_icp_map_incs mola::mp2p_icp_map INTERFACE_INCLUDE_DIRECTORIES)
+find_path(_mola_mm_nearest_cell_dir mp2p_icp/NearestCellCapable.h
+  PATHS ${_mp2p_icp_map_incs} NO_DEFAULT_PATH NO_CACHE)
+if(_mola_mm_nearest_cell_dir)
+  set(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP ON)
+else()
+  set(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP OFF)
+  message(STATUS "mola_metric_maps: this mp2p_icp_map has no NearestCellCapable: VoxelStatsMap is not built")
+endif()
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 find_package(TBB) # optional
@@ -53,7 +66,6 @@ set(LIB_SRCS
   src/SparseTreesPointCloud.cpp
   src/SparseVoxelPointCloud.cpp
   src/TSDF.cpp
-  src/VoxelStatsMap.cpp
 )
 set(LIB_PUBLIC_HDRS
   include/mola_metric_maps/FixedDenseGrid3D.h
@@ -68,8 +80,11 @@ set(LIB_PUBLIC_HDRS
   include/mola_metric_maps/SparseVoxelPointCloud.h
   include/mola_metric_maps/TSDF.h
   include/mola_metric_maps/ViewDirectionFilter.h
-  include/mola_metric_maps/VoxelStatsMap.h
 )
+if(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
+  list(APPEND LIB_SRCS src/VoxelStatsMap.cpp)
+  list(APPEND LIB_PUBLIC_HDRS include/mola_metric_maps/VoxelStatsMap.h)
+endif()
 
 list(APPEND LIB_SRCS
   src/IncrementalKDTree.cpp
@@ -97,6 +112,10 @@ mola_add_library(
     mp2p_icp_map
     robin_map
 )
+
+if(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
+  target_compile_definitions(${PROJECT_NAME} PUBLIC MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
+endif()
 
 if (TBB_FOUND AND MOLA_METRIC_MAPS_USE_TBB)
   target_compile_definitions(${PROJECT_NAME} PRIVATE MOLA_METRIC_MAPS_USE_TBB)

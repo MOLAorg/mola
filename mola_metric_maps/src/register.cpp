@@ -30,7 +30,9 @@
 #include <mola_metric_maps/SparseTreesPointCloud.h>
 #include <mola_metric_maps/SparseVoxelPointCloud.h>
 #include <mola_metric_maps/TSDF.h>
+#if defined(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
 #include <mola_metric_maps/VoxelStatsMap.h>
+#endif
 #include <mrpt/core/initializer.h>
 #include <mrpt/rtti/CObject.h>
 
@@ -51,5 +53,7 @@ MRPT_INITIALIZER(do_register_mola_metric_maps)  // NOLINT(misc-use-anonymous-nam
   registerClass(CLASS_ID(mola::SparseTreesPointCloud));
   registerClass(CLASS_ID(mola::SparseVoxelPointCloud));
   registerClass(CLASS_ID(mola::TSDF));
+#if defined(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
   registerClass(CLASS_ID(mola::VoxelStatsMap));
+#endif
 }
