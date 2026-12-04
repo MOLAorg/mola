@@ -1,0 +1,389 @@
+/*               _
+ _ __ ___   ___ | | __ _
+| '_ ` _ \ / _ \| |/ _` | Modular Optimization framework for
+| | | | | | (_) | | (_| | Localization and mApping (MOLA)
+|_| |_| |_|\___/|_|\__,_| https://github.com/MOLAorg/mola
+
+ Copyright (C) 2018-2026 Jose Luis Blanco, University of Almeria,
+                         and individual contributors.
+ SPDX-License-Identifier: GPL-3.0
+ See LICENSE for full license information.
+*/
+
+/**
+ * @file   VoxelStatsMap.h
+ * @brief  Voxel map of running surface statistics (mean and scatter per cell)
+ * @author Jose Luis Blanco Claraco
+ * @date   Dec 02, 2026
+ */
+#pragma once
+
+#include <mola_metric_maps/OptionsCapable.h>
+#include <mola_metric_maps/index3d_t.h>
+#include <mp2p_icp/NearestCellCapable.h>
+#include <mrpt/img/TColor.h>
+#include <mrpt/maps/CMetricMap.h>
+#include <mrpt/maps/CSimplePointsMap.h>
+#include <mrpt/math/CMatrixFixed.h>
+#include <mrpt/math/TBoundingBox.h>
+#include <mrpt/math/TPoint3D.h>
+#include <tsl/robin_map.h>
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace mola
+{
+/** A voxel map of running surface statistics: each cell keeps the mean and
+ * the scatter of the points inserted into it, and offers a plane or Gaussian
+ * model of the surface inside it.
+ *
+ * - Statistics, not points. One update per touched cell and scan, so
+ *   insertion is O(points) and cheap enough to run every scan.
+ * - Equal weight per scan (default): the n points a scan puts in a cell weigh
+ *   1/n each, so a scan counts once wherever its density.
+ * - Maturity: a cell is offered to a matcher only after `min_scans_active`
+ *   scans and `min_points_active` points. While the map itself has received
+ *   fewer scans than that, the bound is the number received, so a new map is
+ *   usable from its second scan.
+ * - Model: a plane if its smallest eigenvalue is below the squared
+ *   `plane_max_thickness` and its second one exceeds `plane_min_ratio` times
+ *   the first; a Gaussian otherwise. Models are refreshed at insertion, so
+ *   queries are pure reads.
+ * - Metric: covariances are in m^2.
+ *
+ * Diagnostics: if the environment variable `MOLA_VOXELSTATSMAP_FILE` names a
+ * writable file, one line per inserted scan is appended with the cell counts
+ * (touched, new and total; active, planes and Gaussians overall; active and
+ * planes within 30 m of the robot). Off by default.
+ *
+ * It implements mp2p_icp::NearestCellCapable for mp2p_icp::Matcher_VoxelCell.
+ *
+ * The cell model follows the covariance-informed cells of CIO-LIO (running
+ * weighted mean and scatter, plane or Gaussian by the eigenvalues), with a
+ * bounded neighbor search added for platforms without an inertial prediction.
+ */
+class VoxelStatsMap : public mrpt::maps::CMetricMap,
+                      public mp2p_icp::NearestCellCapable,
+                      public mola::OptionsCapable
+{
+  DEFINE_SERIALIZABLE(VoxelStatsMap, mola)
+ public:
+  VoxelStatsMap(const VoxelStatsMap&)            = default;
+  VoxelStatsMap& operator=(const VoxelStatsMap&) = default;
+  VoxelStatsMap(VoxelStatsMap&&)                 = default;
+  VoxelStatsMap& operator=(VoxelStatsMap&&)      = default;
+
+  using global_index3d_t = index3d_t<int32_t>;
+
+  /** @name Construction and main parameters
+   *  @{ */
+
+  /** @param voxel_size Cell size [meters] */
+  VoxelStatsMap(float voxel_size = 0.5f);
+
+  ~VoxelStatsMap() override;
+
+  /** Resets the cell size, and *clears* the map. */
+  void setVoxelProperties(float voxel_size);
+
+  [[nodiscard]] float voxelSize() const { return voxel_size_; }
+
+  /** @} */
+
+  /** @name Indices and coordinates
+   *  @{ */
+
+  /// Largest cell index magnitude accepted (neighbor offsets and index
+  /// differences then stay far from int32 overflow).
+  static constexpr int32_t MAX_ABS_INDEX = int32_t(1) << 29;
+
+  /// Whether a point can be given a cell index: finite, and within
+  /// MAX_ABS_INDEX cells of the origin, so index arithmetic cannot overflow.
+  [[nodiscard]] bool isIndexable(double x, double y, double z) const
+  {
+    const double lim = static_cast<double>(MAX_ABS_INDEX) * voxel_size_;
+    return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::abs(x) < lim &&
+           std::abs(y) < lim && std::abs(z) < lim;
+  }
+
+  /// Index of the cell containing a point (see isIndexable()).
+  [[nodiscard]] global_index3d_t coordToGlobalIdx(double x, double y, double z) const
+  {
+    return {
+        static_cast<int32_t>(std::floor(x / voxel_size_)),
+        static_cast<int32_t>(std::floor(y / voxel_size_)),
+        static_cast<int32_t>(std::floor(z / voxel_size_))};
+  }
+
+  /// Coordinates of the center of a cell.
+  [[nodiscard]] mrpt::math::TPoint3D globalIdxToCenter(const global_index3d_t& idx) const
+  {
+    return {
+        (static_cast<double>(idx.cx) + 0.5) * voxel_size_,
+        (static_cast<double>(idx.cy) + 0.5) * voxel_size_,
+        (static_cast<double>(idx.cz) + 0.5) * voxel_size_};
+  }
+
+  /** @} */
+
+  /** @name Data structures
+   *  @{ */
+
+  struct Cell
+  {
+    Cell() = default;
+
+    /// Weighted mean of the points, relative to the cell center [m].
+    float mean[3] = {0, 0, 0};
+
+    /// Weighted scatter about the mean: xx, xy, xz, yy, yz, zz [m^2].
+    float scatter[6] = {0, 0, 0, 0, 0, 0};
+
+    /// Sum of the point weights, and of their squares.
+    float w_sum  = 0;
+    float w2_sum = 0;
+
+    /// The inserted point closest to the cell center, relative to it [m].
+    float rep[3] = {0, 0, 0};
+
+    /// Squared distance of `rep` to the cell center [m^2].
+    float rep_d2 = std::numeric_limits<float>::max();
+
+    /// Points inserted.
+    uint32_t points = 0;
+
+    /// Scans that put at least one point here.
+    uint16_t scans = 0;
+
+    /// Statistics changed since the model was last computed.
+    bool dirty = false;
+
+    /// The model offered to matchers, in the map frame.
+    mp2p_icp::NearestCellCapable::CellRef ref;
+  };
+
+  using cells_map_t = tsl::robin_map<global_index3d_t, Cell, index3d_hash<int32_t>>;
+
+  /** The statistics of one cell, in the map frame. */
+  struct CellStats
+  {
+    mrpt::math::TPoint3D        mean;
+    mrpt::math::CMatrixDouble33 cov;  //!< unbiased [m^2]; zero if undefined
+    mrpt::math::TPoint3D        representative;
+    uint32_t                    points = 0;
+    uint16_t                    scans  = 0;
+    mp2p_icp::CellModel         model  = mp2p_icp::CellModel::Inactive;
+  };
+
+  /** @} */
+
+  /** @name Data access and insertion API
+   *  @{ */
+
+  /** Inserts a point cloud as one scan: `pts` are given in a frame whose
+   *  pose in the map is `cloudPose`. `robotPosition` is used to prune far
+   *  cells. */
+  void insertScan(
+      const mrpt::maps::CPointsMap& pts, const mrpt::poses::CPose3D& cloudPose,
+      const mrpt::math::TPoint3D& robotPosition);
+
+  /// Number of cells, active or not.
+  [[nodiscard]] size_t size() const { return cells_.size(); }
+
+  /// Scans inserted since the map was last cleared.
+  [[nodiscard]] uint32_t scansInserted() const { return scans_inserted_; }
+
+  /// The number of scans a cell needs to be offered to a matcher now.
+  [[nodiscard]] uint32_t effectiveMinScans() const;
+
+  /// Whether a cell is offered to matchers.
+  [[nodiscard]] bool isActive(const Cell& c) const
+  {
+    return c.ref.model != mp2p_icp::CellModel::Inactive && c.scans >= effectiveMinScans() &&
+           c.points >= insertionOptions.min_points_active;
+  }
+
+  [[nodiscard]] const cells_map_t& cells() const { return cells_; }
+
+  /// The statistics of a cell, if it exists.
+  [[nodiscard]] std::optional<CellStats> cellStats(const global_index3d_t& idx) const;
+
+  void visitAllCells(const std::function<void(const global_index3d_t&, const Cell&)>& f) const;
+
+  mrpt::math::TBoundingBoxf boundingBox() const override;
+
+  /** @} */
+
+  /** @name API of the NearestCellCapable interface
+   *  @{ */
+
+  [[nodiscard]] CellQuery nn_search_cell(
+      const mrpt::math::TPoint3Df& p_global, bool neighbor_fallback) const override;
+
+  /** @} */
+
+  /** @name Public virtual methods implementation for CMetricMap
+   *  @{ */
+
+  std::string asString() const override;
+
+  void getVisualizationInto(mrpt::viz::CSetOfObjects& outObj) const override;
+
+  bool isEmpty() const override;
+
+  void saveMetricMapRepresentationToFile(const std::string& filNamePrefix) const override;
+
+  /// Means of the active cells, for visualization and for the ROS bridge.
+  const mrpt::maps::CSimplePointsMap* getAsSimplePointsMap() const;
+
+#if defined(MRPT_HAS_METRIC_MAP_POINTS_VIEW)
+  [[nodiscard]] const mrpt::maps::CPointsMap* asPointsMapView() const override
+  {
+    return getAsSimplePointsMap();
+  }
+#endif
+
+  /** @} */
+
+  /** Options that configure the map structure. Changing `voxel_size` once
+   *  the map holds data discards its contents. */
+  struct TCreationOptions : public mrpt::config::CLoadableOptions
+  {
+    TCreationOptions() = default;
+
+    void loadFromConfigFile(
+        const mrpt::config::CConfigFileBase& source, const std::string& section) override;
+    void dumpToTextStream(std::ostream& out) const override;
+
+    float voxel_size = 0.5f;
+  };
+  TCreationOptions creationOptions;
+
+  /** Options for insertion and for the cell models. */
+  struct TInsertionOptions : public mrpt::config::CLoadableOptions
+  {
+    TInsertionOptions() = default;
+
+    void loadFromConfigFile(
+        const mrpt::config::CConfigFileBase& source, const std::string& section) override;
+    void dumpToTextStream(std::ostream& out) const override;
+
+    void writeToStream(mrpt::serialization::CArchive& out) const;
+    void readFromStream(mrpt::serialization::CArchive& in);
+
+    /** If true, the n points a scan puts in a cell weigh 1/n each; if false,
+     *  every point weighs 1. */
+    bool equal_weight_per_scan = true;
+
+    /** Scans a cell must have seen to be offered to matchers. */
+    uint32_t min_scans_active = 5;
+
+    /** Points a cell must hold to have a model. */
+    uint32_t min_points_active = 5;
+
+    /** Largest plane thickness (sqrt of the smallest eigenvalue) [m]. */
+    double plane_max_thickness = 0.03;
+
+    /** A plane also needs its second eigenvalue to exceed this times the
+     *  first, so its normal is well defined. 0 disables the test. */
+    double plane_min_ratio = 20.0;
+
+    /** If >0, the weight of a cell's past is capped at this many scans, so
+     *  older scans fade. 0: no cap. Requires `equal_weight_per_scan` (a
+     *  scan's weight is then one), checked at insertion. */
+    double max_scans_per_cell = 0;
+
+    /** If >0, cells farther than this (Chebyshev distance) [m] from the
+     *  robot are removed. Both limits are applied at the start of each
+     *  insertion, so the cells the latest scan added stay until the next. */
+    double remove_cells_farther_than = 0;
+
+    /** If >0, a soft limit on the number of cells: the farthest go first,
+     *  and cells tied at the cutoff distance are all kept, so a few more than
+     *  max_cells may remain. */
+    uint64_t max_cells = 0;
+
+    /* The classification options (`min_points_active`, `plane_max_thickness`,
+     * `plane_min_ratio`) are applied when a cell's model is refreshed, i.e.
+     * when a scan touches it; `min_points_active` is also checked by
+     * isActive(). */
+  };
+  TInsertionOptions insertionOptions;
+
+  /** Rendering options, used in getVisualizationInto(). */
+  struct TRenderOptions : public mrpt::config::CLoadableOptions
+  {
+    void loadFromConfigFile(
+        const mrpt::config::CConfigFileBase& source, const std::string& section) override;
+    void dumpToTextStream(std::ostream& out) const override;
+
+    void writeToStream(mrpt::serialization::CArchive& out) const;
+    void readFromStream(mrpt::serialization::CArchive& in);
+
+    float point_size = 3.0f;
+
+    mrpt::img::TColorf plane_color{.0f, .8f, .0f};
+    mrpt::img::TColorf gaussian_color{.2f, .4f, 1.0f};
+  };
+  TRenderOptions renderOptions;
+
+  // mola::OptionsCapable interface:
+  [[nodiscard]] std::map<std::string, mrpt::config::CLoadableOptions*> optionsByName() override;
+  bool                                                                 trySetCreationOptions(
+                                                                      const mrpt::config::CConfigFileBase& cfg, const std::string& section) override;
+
+ public:
+  // Interface for use within a mrpt::maps::CMultiMetricMap:
+  MAP_DEFINITION_START(VoxelStatsMap)
+  float voxel_size = 0.5f;
+
+  mola::VoxelStatsMap::TInsertionOptions insertionOpts;
+  mola::VoxelStatsMap::TRenderOptions    renderOpts;
+  MAP_DEFINITION_END(VoxelStatsMap)
+
+ private:
+  float voxel_size_ = 0.5f;
+
+  cells_map_t cells_;
+
+  uint32_t scans_inserted_ = 0;
+
+  mutable mrpt::maps::CSimplePointsMap::Ptr cachedPoints_;
+  /// The activity thresholds cachedPoints_ was built with.
+  mutable std::pair<uint32_t, uint32_t>            cachedPointsThresholds_{0, 0};
+  mutable std::optional<mrpt::math::TBoundingBoxf> cachedBoundingBox_;
+
+  void invalidateCaches();
+
+  /// Recomputes the model of a cell from its statistics.
+  void updateModel(const global_index3d_t& idx, Cell& c) const;
+
+  /// Removes cells far from the robot, see TInsertionOptions.
+  void pruneFarCells(const mrpt::math::TPoint3D& robotPosition);
+
+  /// The core of insertScan(), from raw coordinates.
+  void insertPointsAsScan(
+      const mrpt::poses::CPose3D& cloudPose, const float* xs, const float* ys, const float* zs,
+      size_t n, const mrpt::math::TPoint3D& robotPosition);
+
+ protected:
+  void internal_clear() override;
+
+ private:
+  bool internal_insertObservation(
+      const mrpt::obs::CObservation&                   obs,
+      const std::optional<const mrpt::poses::CPose3D>& robotPose = std::nullopt) override;
+
+  double internal_computeObservationLikelihood(
+      const mrpt::obs::CObservation& obs, const mrpt::poses::CPose3D& takenFrom) const override;
+
+  bool internal_canComputeObservationLikelihood(const mrpt::obs::CObservation& obs) const override;
+};
+
+}  // namespace mola

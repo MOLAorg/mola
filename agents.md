@@ -322,7 +322,8 @@ plus Python helpers in `python/`. Formats: TUM text and MRPT's own.
 Classes registered by `src/register.cpp` (these are the names a YAML must use):
 `mola::OccGrid` (super-resolution occupancy grid), `mola::HashedVoxelPointCloud`,
 `mola::SparseVoxelPointCloud`, `mola::SparseTreesPointCloud`, `mola::NDT`,
-`mola::TSDF`, `mola::KeyframePointCloudMap`, `mola::IncrementalPointCloud`.
+`mola::TSDF`, `mola::KeyframePointCloudMap`, `mola::IncrementalPointCloud`,
+`mola::VoxelStatsMap`.
 
 - `insertObservation()` follows MRPT: points of point clouds, Velodyne scans and
   `points3D_*` are in the **sensor** frame, placed at `robotPose + sensorPose`;
@@ -362,6 +363,17 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   (six per cell sharing the main diagonal, which keeps the mesh watertight with
   three cases instead of a 256-entry cube table). The mesh carries the color in
   each triangle. Tests: `tests/test-mola_metric_maps_tsdf.cpp`.
+- `VoxelStatsMap` (new 2026): per-cell running mean and scatter (weighted Chan
+  update, means stored relative to the cell center), equal weight per scan by
+  default (a scan's n points in a cell weigh 1/n each). Implements
+  `mp2p_icp::NearestCellCapable` for `Matcher_VoxelCell`: a cell is offered once it
+  has `min_scans_active` scans (bounded by the scans the map has received, so a
+  new map is usable from its second scan) and a model; plane or Gaussian (CIO-LIO's
+  rule: thickness and `plane_min_ratio`), refreshed at insertion, so queries are
+  pure reads. Metric covariances (m^2). Own cell, then the closest active of 26
+  neighbors within one cell diagonal. Pruning as TSDF (Chebyshev extent +
+  `max_cells`). Renders and exports active cell means. Tests:
+  `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
   `mrpt::maps::CGenericPointsMap`, backed by **one** incremental spatial index
@@ -848,6 +860,7 @@ by design, both needing unset-vs-empty semantics `mrpt::get_env` cannot express:
 | `MOLA_KEYFRAME_MAP_VIZ_SHOW_COV_DECIMATION` | uint32 | 0 | `mola_metric_maps/src/KeyframePointCloudMap.cpp` | Decimation factor when rendering covariance ellipsoids |
 | `MOLA_LOCALMAP_APPROXIMATE_COV` | bool | (module default) | consumed via YAML, see `KeyframePointCloudMap::TCreationOptions::approximate_cov` | Configures the live local map's approximate-cov2cov path (does not affect a loaded `.mm`, whose flag is read from the file) |
 | `MOLA_MM_COV_DIAG_FILE` | path | (unset) | `mola_metric_maps/src/cov_diagnostics.h` | Append per-matching-call cov-to-cov degeneracy stats to this file: pairing count, how many had an identity (isotropic fallback) covariance on each side, and the 10/50/90 percentiles of the weight's eigenvalue ratio. Costs nothing when unset; computed serially after the parallel matching loop |
+| `MOLA_VOXELSTATSMAP_FILE` | path | (unset) | `mola_metric_maps/src/VoxelStatsMap.cpp` | Append one line per scan inserted into a `VoxelStatsMap`: points, touched, new and total cells, active, plane and Gaussian cells overall, and active and plane cells within 30 m of the robot (`active_30m`, `plane_30m`). Costs nothing when unset |
 | `TEST_GENERATE_3D_SCENES` | bool | false | `mola_metric_maps/tests/test-mola_metric_maps_ndt.cpp` | Regenerate reference 3D scene files instead of comparing against them |
 | `MOLA_YAML_VERBOSE` | bool | false | `mola_yaml/src/yaml_helpers.cpp` | Print each external YAML file loaded via `@include`/`@import` |
 
@@ -919,3 +932,4 @@ MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versi
 | `MRPT_VERSION < 0x030600` | `IncrementalPointCloud.cpp`, `KeyframePointCloudMap.cpp` | MRPT | 3.6.0 | 2026-10-31 | no: lyrical (3.3.1) |
 | nanoflann >= 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann | 1.11.0 | 2026-07-25 | no: every ROS distro ships it, but the mrpt3 PyPI wheel embeds nanoflann 1.10.1 |
 | `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | unreleased (after 4.2.0) | 2026-11-23 | no: not released yet |
+| `mp2p_icp/NearestCellCapable.h` found in `mp2p_icp_map`'s include directories (CMake, giving the public `MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP`) | `mola_metric_maps/CMakeLists.txt` (`VoxelStatsMap` sources and test), `src/register.cpp`, `tests/CMakeLists.txt` | mp2p_icp | unreleased (after 3.3.0) | 2026-12-04 | no: not released yet |
