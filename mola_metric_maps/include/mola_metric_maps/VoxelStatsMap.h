@@ -304,8 +304,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
      *  insertion, so the cells the latest scan added stay until the next. */
     double remove_cells_farther_than = 0;
 
-    /** If >0, a ceiling on the number of cells; the farthest go first (cells
-     *  tied at the cutoff distance are all kept). */
+    /** If >0, a soft limit on the number of cells: the farthest go first,
+     *  and cells tied at the cutoff distance are all kept, so a few more than
+     *  max_cells may remain. */
     uint64_t max_cells = 0;
 
     /* The classification options (`min_points_active`, `plane_max_thickness`,
