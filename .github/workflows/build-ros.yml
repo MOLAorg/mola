@@ -19,10 +19,9 @@ jobs:
   build_github_hosted:
     name: "x86_64 / ${{ matrix.name }}"
     runs-on: ubuntu-latest
-    # Builds against the ROS testing repos, and rolling (whose stable binaries
-    # may lag far behind), are informative only: they often break for reasons
-    # outside this repo, so don't let them fail the workflow.
-    continue-on-error: ${{ matrix.use_ros_testing || matrix.ros_distribution == 'rolling' }}
+    # Builds against the ROS testing repos are informative only: they often
+    # break for reasons outside this repo, so don't let them fail the workflow.
+    continue-on-error: ${{ matrix.use_ros_testing }}
     env:
       DEBIAN_FRONTEND: noninteractive
     strategy:
@@ -51,12 +50,8 @@ jobs:
             ros_distribution: jazzy
             use_ros_testing: true
 
-          # Rolling Ridley (No End-Of-Life)
-          - name: rolling stable
-            docker_image: ubuntu:resolute
-            ros_distribution: rolling
-            use_ros_testing: false
-
+          # Rolling Ridley (No End-Of-Life). No "stable" leg: the main ROS 2
+          # repository has no rolling packages for this Ubuntu release yet.
           - name: rolling testing
             docker_image: ubuntu:resolute
             ros_distribution: rolling
@@ -116,10 +111,9 @@ jobs:
   build_arm64:
     name: "arm64 / ${{ matrix.name }}"
     runs-on: ubuntu-24.04-arm
-    # Builds against the ROS testing repos, and rolling (whose stable binaries
-    # may lag far behind), are informative only: they often break for reasons
-    # outside this repo, so don't let them fail the workflow.
-    continue-on-error: ${{ matrix.use_ros_testing || matrix.ros_distribution == 'rolling' }}
+    # Builds against the ROS testing repos are informative only: they often
+    # break for reasons outside this repo, so don't let them fail the workflow.
+    continue-on-error: ${{ matrix.use_ros_testing }}
     env:
       DEBIAN_FRONTEND: noninteractive
 
@@ -149,12 +143,7 @@ jobs:
             ros_distribution: jazzy
             use_ros_testing: true
 
-          # Rolling Ridley (No End-Of-Life)
-          - name: rolling stable
-            docker_image: ubuntu:resolute
-            ros_distribution: rolling
-            use_ros_testing: false
-
+          # Rolling Ridley (No End-Of-Life). No "stable" leg, as above.
           #- name: rolling testing
           #  docker_image: ubuntu:noble
           #  ros_distribution: rolling
