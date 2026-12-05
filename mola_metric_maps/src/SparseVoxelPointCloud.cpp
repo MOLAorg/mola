@@ -151,18 +151,29 @@ void SparseVoxelPointCloud::serializeFrom(mrpt::serialization::CArchive& in, uin
         outer_index3d_t idx;
         in >> idx.cx >> idx.cy >> idx.cz;
 
+        // Reject malformed files: each inner grid appears once, voxels hold
+        // at most HARDLIMIT_MAX_POINTS_PER_VOXEL points, and every point index
+        // refers to a point of its own grid.
+        ASSERT_(grids_.find(idx) == grids_.end());
         auto& grid = grids_[idx];
 
         in >> grid.points;
+        const size_t nGridPoints = grid.points.size();
 
         auto* cells = grid.gridData.cells();
 
         for (size_t k = 0; k < grid.gridData.TOTAL_CELL_COUNT; k++)
         {
           const auto nPts = in.ReadAs<uint16_t>();
+          ASSERT_LE_(nPts, HARDLIMIT_MAX_POINTS_PER_VOXEL);
           cells[k].resize(nPts);
 
-          for (size_t j = 0; j < nPts; j++) cells[k].setIndex(j, in.ReadAs<uint32_t>());
+          for (size_t j = 0; j < nPts; j++)
+          {
+            const auto ptIdx = in.ReadAs<uint32_t>();
+            ASSERT_LT_(ptIdx, nGridPoints);
+            cells[k].setIndex(j, ptIdx);
+          }
         }
       }
     }
