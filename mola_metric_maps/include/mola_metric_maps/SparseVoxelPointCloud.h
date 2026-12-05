@@ -21,6 +21,7 @@
 #include <mola_metric_maps/FixedDenseGrid3D.h>
 #include <mola_metric_maps/OptionsCapable.h>
 #include <mola_metric_maps/index3d_t.h>
+#include <mrpt/core/exceptions.h>
 #include <mrpt/core/round.h>
 #include <mrpt/img/TColor.h>
 #include <mrpt/img/color_maps.h>
@@ -212,9 +213,17 @@ class SparseVoxelPointCloud : public mrpt::maps::CMetricMap,
     const mrpt::math::TPoint3Df& mean() const { return mean_; }
 
     // for serialization, do not use in normal use:
-    size_t   size() const { return numPoints_; }
-    void     resize(size_t n) { numPoints_ = n; }
-    void     setIndex(size_t i, uint32_t idx) { pointIndices_[i] = idx; }
+    size_t size() const { return numPoints_; }
+    void   resize(size_t n)
+    {
+      ASSERT_LE_(n, HARDLIMIT_MAX_POINTS_PER_VOXEL);
+      numPoints_ = static_cast<uint8_t>(n);
+    }
+    void setIndex(size_t i, uint32_t idx)
+    {
+      ASSERT_LT_(i, HARDLIMIT_MAX_POINTS_PER_VOXEL);
+      pointIndices_[i] = idx;
+    }
     uint32_t getIndex(size_t i) const { return pointIndices_[i]; }
 
    private:
