@@ -366,7 +366,12 @@ void SparseVoxelPointCloud::getVisualizationInto(mrpt::viz::CSetOfObjects& outOb
   MRPT_END
 }
 
-void SparseVoxelPointCloud::internal_clear() { grids_.clear(); }
+void SparseVoxelPointCloud::internal_clear()
+{
+  grids_.clear();
+  // The cache points into the grids just destroyed:
+  cached_.reset();
+}
 
 bool SparseVoxelPointCloud::internal_insertObservation(
     const mrpt::obs::CObservation& obs, const std::optional<const mrpt::poses::CPose3D>& robotPose)

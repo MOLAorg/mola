@@ -36,6 +36,14 @@ void test_voxelmap_basic_ops()
 
   map.insertPoint({1.0f, 2.0f, 3.0f});
   ASSERT_(!map.isEmpty());
+
+  // Inserting again after clear() must not reuse cached pointers to the
+  // destroyed grids:
+  map.clear();
+  ASSERT_(map.isEmpty());
+  map.insertPoint({1.0f, 2.0f, 3.0f});
+  ASSERT_(!map.isEmpty());
+  ASSERT_EQUAL_(map.grids().size(), 1U);
 }
 
 void test_voxelmap_insert_2d_scan()
