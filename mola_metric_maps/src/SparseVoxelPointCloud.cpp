@@ -166,7 +166,6 @@ void SparseVoxelPointCloud::serializeFrom(mrpt::serialization::CArchive& in, uin
         {
           const auto nPts = in.ReadAs<uint16_t>();
           ASSERT_LE_(nPts, HARDLIMIT_MAX_POINTS_PER_VOXEL);
-          cells[k].resize(nPts);
 
           for (size_t j = 0; j < nPts; j++)
           {
@@ -174,6 +173,8 @@ void SparseVoxelPointCloud::serializeFrom(mrpt::serialization::CArchive& in, uin
             ASSERT_LT_(ptIdx, nGridPoints);
             cells[k].setIndex(j, ptIdx);
           }
+          // Set the count last, so a rejected load leaves the voxel empty:
+          cells[k].resize(nPts);
         }
       }
     }
