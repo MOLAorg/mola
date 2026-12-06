@@ -183,9 +183,9 @@ source module:
   ``mola-lidar-odometry-cli``.
 - If any of the two parameters is present, the environment variable is not
   used, whatever the value of the parameter: an empty path in
-  ``lidar_beam_correction_file`` means no correction, which lets a
-  configuration switch off the environment variable. Giving both parameters
-  is an error.
+  ``lidar_beam_correction_file``, or a null value or an empty map in
+  ``lidar_beam_correction``, means no correction, which lets a configuration
+  switch off the environment variable. Giving both parameters is an error.
 - Only data sources apply the correction. Filter modules
   (``mola::FilterBase``) never do, since what they receive was already
   corrected by its data source: they ignore the environment variable, and

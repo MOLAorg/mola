@@ -195,8 +195,13 @@ void RawDataSourceBase::initialize(const Yaml& cfg)
     std::shared_ptr<LidarBeamCorrection> corrections;
     if (hasInline)
     {
-      corrections = std::make_shared<LidarBeamCorrection>();
-      corrections->loadFromYaml(cfg["lidar_beam_correction"], "yaml");
+      // A null value: no correction, not even from the environment.
+      const auto inlineMap = cfg["lidar_beam_correction"];
+      if (!inlineMap.isNullNode())
+      {
+        corrections = std::make_shared<LidarBeamCorrection>();
+        corrections->loadFromYaml(inlineMap, "yaml");
+      }
     }
     else if (!isFilter)
     {

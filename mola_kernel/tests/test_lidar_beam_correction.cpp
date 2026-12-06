@@ -680,6 +680,7 @@ void test_data_source()
            "lidar_beam_correction_file: ''",
            "lidar_beam_correction_file: ~",
            "lidar_beam_correction: {}",
+           "lidar_beam_correction: ~",
        })
   {
     const auto lidar = makeObservation("lidar");
@@ -688,6 +689,12 @@ void test_data_source()
     ASSERTMSG_(log.empty(), "Unexpected log with: " + cfg);
     ASSERTMSG_(sameCoordinates(*lidar->pointcloud, *original), "Corrected with: " + cfg);
     ASSERT_(sameCoordinates(*other->pointcloud, *original));
+  }
+  // An inline value that is neither a map nor null is still an error:
+  for (const std::string cfg : {"lidar_beam_correction: 3", "lidar_beam_correction: [1, 2]"})
+  {
+    mola::MockSource source;
+    ASSERTMSG_(throws([&]() { source.initialize(yamlFromText(cfg)); }), "Not rejected: " + cfg);
   }
   ::unsetenv(ENV_VAR);
 

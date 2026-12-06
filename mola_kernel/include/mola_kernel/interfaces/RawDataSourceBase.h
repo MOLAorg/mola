@@ -75,7 +75,8 @@ class RawDataSourceBase : public mola::ExecutableBase
    * - `lidar_beam_correction`: (Default=none) Corrections of the elevation of
    * the LiDAR beams of selected sensors, applied to their point clouds before
    * any consumer sees them: a map with one entry per sensor label or topic,
-   * see mola::LidarBeamCorrection.
+   * see mola::LidarBeamCorrection. A null value or an empty map means no
+   * correction.
    * - `lidar_beam_correction_file`: (Default=none) Path to a YAML file with
    * such a map, as an alternative to the former (giving both is an error). An
    * empty path means no correction.
