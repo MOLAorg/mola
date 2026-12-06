@@ -77,12 +77,18 @@ class RawDataSourceBase : public mola::ExecutableBase
    * any consumer sees them: a map with one entry per sensor label or topic,
    * see mola::LidarBeamCorrection.
    * - `lidar_beam_correction_file`: (Default=none) Path to a YAML file with
-   * such a map, as an alternative to the former (giving both is an error).
+   * such a map, as an alternative to the former (giving both is an error). An
+   * empty path means no correction.
    *
-   * If none of the last two is given, the environment variable
+   * If none of the last two is present, the environment variable
    * `MOLA_BEAM_CORRECTION_YAML` (unset or empty: no correction) is taken as
    * `lidar_beam_correction_file`, which allows enabling the correction in
-   * applications that build this module configuration internally.
+   * applications that build this module configuration internally. If any of
+   * them is present, even with an empty value, the environment is not used.
+   *
+   * Filters (mola::FilterBase) never apply this correction, since their input
+   * was already corrected by its data source: they ignore the environment
+   * variable, and giving them any of the two parameters is an error.
    *
    * For each corrected sensor, one line is logged with its first corrected
    * cloud: `lidar_beam_correction: sensor='<key>' sensorLabel='<label>'

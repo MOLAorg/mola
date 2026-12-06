@@ -17,6 +17,7 @@
  * @date   Dec 6, 2026
  */
 
+#include <mola_kernel/interfaces/FilterBase.h>
 #include <mola_kernel/interfaces/RawDataConsumer.h>
 #include <mola_kernel/interfaces/RawDataSourceBase.h>
 #include <mola_kernel/utils/LidarBeamCorrection.h>
@@ -34,6 +35,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -61,8 +63,35 @@ class MockSource : public RawDataSourceBase
  protected:
   void initialize_rds(const Yaml&) override {}
 };
+
+/** A filter whose output is a copy of its input, with the same label. */
+class MockFilter : public FilterBase
+{
+  DEFINE_MRPT_OBJECT(MockFilter, mola)
+ public:
+  MockFilter()           = default;
+  ~MockFilter() override = default;
+
+  CObservation::Ptr doFilter(const CObservation::ConstPtr& o) override
+  {
+    const auto in = std::dynamic_pointer_cast<const mrpt::obs::CObservationPointCloud>(o);
+    ASSERT_(in && in->pointcloud);
+    auto out         = mrpt::obs::CObservationPointCloud::Create();
+    out->sensorLabel = in->sensorLabel;
+    out->pointcloud =
+        std::dynamic_pointer_cast<mrpt::maps::CPointsMap>(in->pointcloud->duplicateGetSmartPtr());
+    return out;
+  }
+
+  // Synchronous, so the test is deterministic:
+  void onNewObservation(const CObservation::ConstPtr& o) override
+  {
+    sendObservationsToFrontEnds(doFilter(o));
+  }
+};
 }  // namespace mola
 IMPLEMENTS_MRPT_OBJECT(MockSource, mola::RawDataSourceBase, mola)
+IMPLEMENTS_MRPT_OBJECT(MockFilter, mola::FilterBase, mola)
 
 namespace
 {
@@ -398,6 +427,55 @@ void test_per_ring_table_and_ring_types()
   ASSERT_(throws([&]() { corr.apply(makeObservation("lidar", RingType::None)); }));
 }
 
+void test_float_rings_without_a_row()
+{
+  // Rows for rings 0 and 7: the table ends at ring 7.
+  mola::LidarBeamCorrection corr;
+  corr.loadFromYaml(yamlFromText("lidar: { d_elevation_deg: { 0: 0.5, 7: 0.5 } }"), "yaml");
+
+  const auto obs = makeObservation("lidar", RingType::Float);
+  auto&      pc  = dynamic_cast<CGenericPointsMap&>(*obs->pointcloud);
+
+  // Values that are not a ring of the table, in points of ring 0:
+  const std::vector<float> noRow = {
+      -1.0F,
+      -0.25F,
+      -1e30F,
+      std::numeric_limits<float>::quiet_NaN(),
+      std::numeric_limits<float>::infinity(),
+      -std::numeric_limits<float>::infinity(),
+      7.75F,
+      8.0F,
+      1e30F,
+  };
+  for (std::size_t k = 0; k < noRow.size(); k++)
+  {
+    pc.setPointField_float(FIRST_REGULAR + k, "ring", noRow[k]);
+  }
+  // And values that round to a ring with a row:
+  const std::vector<float> withRow = {0.25F, 6.75F, 7.25F};
+  for (std::size_t k = 0; k < withRow.size(); k++)
+  {
+    pc.setPointField_float(FIRST_REGULAR + noRow.size() + k, "ring", withRow[k]);
+  }
+  const auto original = cloneCloud(obs->pointcloud);
+
+  ASSERT_(corr.apply(obs).has_value());
+
+  for (std::size_t k = 0; k < POINTS_PER_RING; k++)
+  {
+    const std::size_t i     = FIRST_REGULAR + k;
+    const bool        moved = k >= noRow.size();
+    ASSERTMSG_(
+        samePoint(pc, *original, i) != moved,
+        mrpt::format("Wrong handling of the ring value of point %zu", k));
+  }
+  checkRing(pc, *original, 1, 0.0, false);
+  checkRing(pc, *original, 7, mrpt::DEG2RAD(0.5), true);
+  checkSpecialPointsUntouched(pc, *original);
+  ASSERT_(sameOtherFields(pc, *original));
+}
+
 void test_not_applied_twice()
 {
   mola::LidarBeamCorrection corr;
@@ -474,12 +552,25 @@ void test_invalid_configurations()
            "lidar: { d_elevation_deg: 0.1, d_azimuth_deg: 0.1 }",
            "lidar: { d_elevation_deg: { -1: 0.1 } }",
            "lidar: { d_elevation_deg: .nan }",
+           "lidar: { d_elevation_deg: 90 }",
+           "lidar: { d_elevation_deg: -90.0 }",
+           "lidar: { d_elevation_deg: 135 }",
+           "lidar: { d_elevation_deg: { 0: 0.1, 3: -90 } }",
+           "lidar: { d_elevation_deg: { 0: 0.1, 3: 200 } }",
            "[1, 2]",
        })
   {
     mola::LidarBeamCorrection corr;
-    ASSERT_(throws([&]() { corr.loadFromYaml(yamlFromText(text), "yaml"); }));
+    ASSERTMSG_(
+        throws([&]() { corr.loadFromYaml(yamlFromText(text), "yaml"); }), "Not rejected: " + text);
+    ASSERT_(corr.empty());
   }
+
+  // Just below the limit is accepted:
+  mola::LidarBeamCorrection corr;
+  ASSERT_(corr.empty());
+  corr.loadFromYaml(yamlFromText("lidar: { d_elevation_deg: { 0: 89.9, 3: -89.9 } }"), "yaml");
+  ASSERT_(!corr.empty());
 }
 
 /** The synthetic scan with all its regular points raised by `dDeg`. */
@@ -583,6 +674,21 @@ void test_data_source()
     ASSERT_(sameCoordinates(*lidar->pointcloud, *expectedCloud(-0.1)));
     ASSERT_(sameCoordinates(*other->pointcloud, *original));
   }
+
+  // 3b) Any of the two parameters, even empty, switches off the environment:
+  for (const std::string cfg : {
+           "lidar_beam_correction_file: ''",
+           "lidar_beam_correction_file: ~",
+           "lidar_beam_correction: {}",
+       })
+  {
+    const auto lidar = makeObservation("lidar");
+    const auto other = makeObservation("other");
+    const auto log   = runSource(cfg, lidar, other);
+    ASSERTMSG_(log.empty(), "Unexpected log with: " + cfg);
+    ASSERTMSG_(sameCoordinates(*lidar->pointcloud, *original), "Corrected with: " + cfg);
+    ASSERT_(sameCoordinates(*other->pointcloud, *original));
+  }
   ::unsetenv(ENV_VAR);
 
   // 4) From a file named in the parameters, here matching by sensor label:
@@ -616,6 +722,17 @@ void test_data_source()
               file.string()));
         }));
   }
+  {
+    // Also with an empty path: it is the presence of both that counts.
+    mola::MockSource source;
+    ASSERT_(throws(
+        [&]()
+        {
+          source.initialize(
+              yamlFromText("lidar_beam_correction: { lidar: { d_elevation_deg: 0.1 } }\n"
+                           "lidar_beam_correction_file: ''"));
+        }));
+  }
   fs::remove(file);
   {
     mola::MockSource source;
@@ -623,6 +740,81 @@ void test_data_source()
         [&]()
         { source.initialize(yamlFromText("lidar_beam_correction_file: " + file.string())); }));
   }
+}
+
+void test_filters_never_correct()
+{
+  namespace fs              = std::filesystem;
+  const char* const ENV_VAR = "MOLA_BEAM_CORRECTION_YAML";
+
+  const fs::path file = fs::temp_directory_path() / "mola_test_lidar_beam_correction_filter.yaml";
+  {
+    std::ofstream f(file);
+    f << "lidar:\n  d_elevation_deg: 0.6\n";
+  }
+  ::setenv(ENV_VAR, file.string().c_str(), 1);
+
+  // source -> filter -> filter -> consumer, all of them seeing the variable:
+  {
+    mola::MockSource source;
+    mola::MockFilter filter1;
+    mola::MockFilter filter2;
+    Consumer         consumer;
+    source.initialize(yamlFromText("{}"));
+    filter1.initialize(yamlFromText("{}"));
+    filter2.initialize(yamlFromText("{}"));
+    source.attachToDataConsumer(filter1);
+    filter1.attachToDataConsumer(filter2);
+    filter2.attachToDataConsumer(consumer);
+
+    const auto lidar = makeObservation("lidar");
+    source.send(lidar);
+
+    ASSERT_EQUAL_(consumer.received.size(), 1U);
+    const auto out = std::dynamic_pointer_cast<const CObservationPointCloud>(consumer.received[0]);
+    ASSERT_(out && out != lidar && out->pointcloud != lidar->pointcloud);
+    ASSERT_EQUAL_(out->sensorLabel, std::string("lidar"));
+    // Corrected by the source, and only by it:
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expectedCloud(0.6)));
+    ASSERT_(sameCoordinates(*out->pointcloud, *expectedCloud(0.6)));
+  }
+
+  // A filter that gets data from elsewhere does not correct it either:
+  {
+    mola::MockFilter filter;
+    Consumer         consumer;
+    filter.initialize(yamlFromText("{}"));
+    filter.attachToDataConsumer(consumer);
+    filter.onNewObservation(makeObservation("lidar"));
+    ASSERT_EQUAL_(consumer.received.size(), 1U);
+    const auto out = std::dynamic_pointer_cast<const CObservationPointCloud>(consumer.received[0]);
+    ASSERT_(out);
+    ASSERT_(sameCoordinates(*out->pointcloud, *makeCloud(RingType::UInt16)));
+  }
+  ::unsetenv(ENV_VAR);
+
+  // The parameters are not accepted in a filter, even empty:
+  for (const std::string& cfg : {
+           std::string("lidar_beam_correction: { lidar: { d_elevation_deg: 0.1 } }"),
+           "lidar_beam_correction_file: " + file.string(),
+           std::string("lidar_beam_correction_file: ''"),
+       })
+  {
+    mola::MockFilter filter;
+    std::string      error;
+    try
+    {
+      filter.initialize(yamlFromText(cfg));
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    ASSERTMSG_(
+        error.find("define them in the data source") != std::string::npos,
+        "Missing or wrong error with: " + cfg);
+  }
+  fs::remove(file);
 }
 
 void test_data_source_instances()
@@ -701,11 +893,13 @@ int main()
     test_off_leaves_cloud_identical();
     test_uniform_offset();
     test_per_ring_table_and_ring_types();
+    test_float_rings_without_a_row();
     test_not_applied_twice();
     test_two_sensors();
     test_invalid_configurations();
     test_data_source();
     test_data_source_instances();
+    test_filters_never_correct();
     std::cout << "All LidarBeamCorrection tests passed.\n";
     return 0;
   }

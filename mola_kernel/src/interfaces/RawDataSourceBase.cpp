@@ -18,6 +18,7 @@
  */
 
 #include <mola_kernel/GuiWidgetDescription.h>
+#include <mola_kernel/interfaces/FilterBase.h>
 #include <mola_kernel/interfaces/RawDataSourceBase.h>
 #include <mola_kernel/interfaces/VizInterface.h>
 #include <mola_kernel/utils/LidarBeamCorrection.h>
@@ -169,35 +170,57 @@ void RawDataSourceBase::initialize(const Yaml& cfg)
   YAML_LOAD_MEMBER_OPT(force_load_lazy_load, bool);
   YAML_LOAD_MEMBER_OPT(quit_mola_app_on_dataset_end, bool);
 
-  // Optional LiDAR beam correction. An explicit YAML entry takes precedence
-  // over the environment variable, which allows enabling it in applications
-  // that build this configuration internally.
+  // Optional LiDAR beam correction. If any of its two parameters is present,
+  // even if empty, it takes precedence over the environment variable, which
+  // allows enabling it in applications that build this configuration
+  // internally.
   {
     // Always start from no corrections, whatever is left from a former
     // initialization:
     setBeamCorrections(this, {});
 
     const bool hasInline = cfg.has("lidar_beam_correction");
-    auto       file      = cfg.getOrDefault<std::string>("lidar_beam_correction_file", "");
+    const bool hasFile   = cfg.has("lidar_beam_correction_file");
     ASSERTMSG_(
-        !hasInline || file.empty(),
+        !hasInline || !hasFile,
         "Only one of 'lidar_beam_correction' and 'lidar_beam_correction_file' can be given");
-    std::string source = "file ";
-    if (!hasInline && file.empty())
-    {
-      file   = mrpt::get_env<std::string>("MOLA_BEAM_CORRECTION_YAML");
-      source = "environment, file ";
-    }
+
+    // Filters forward data that its source already corrected:
+    const bool isFilter = dynamic_cast<const FilterBase*>(this) != nullptr;
+    ASSERTMSG_(
+        !isFilter || (!hasInline && !hasFile),
+        "'lidar_beam_correction' and 'lidar_beam_correction_file' are not parameters of filters: "
+        "define them in the data source instead");
+
     std::shared_ptr<LidarBeamCorrection> corrections;
     if (hasInline)
     {
       corrections = std::make_shared<LidarBeamCorrection>();
       corrections->loadFromYaml(cfg["lidar_beam_correction"], "yaml");
     }
-    else if (!file.empty())
+    else if (!isFilter)
     {
-      corrections = std::make_shared<LidarBeamCorrection>();
-      corrections->loadFromYaml(mrpt::containers::yaml::FromFile(file), source + file);
+      std::string file;
+      std::string source = "file ";
+      if (hasFile)
+      {
+        // An empty path: no correction, not even from the environment.
+        const auto path = cfg["lidar_beam_correction_file"];
+        if (!path.isNullNode())
+        {
+          file = path.as<std::string>();
+        }
+      }
+      else
+      {
+        file   = mrpt::get_env<std::string>("MOLA_BEAM_CORRECTION_YAML");
+        source = "environment, file ";
+      }
+      if (!file.empty())
+      {
+        corrections = std::make_shared<LidarBeamCorrection>();
+        corrections->loadFromYaml(mrpt::containers::yaml::FromFile(file), source + file);
+      }
     }
     if (corrections)
     {

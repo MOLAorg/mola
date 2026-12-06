@@ -44,8 +44,9 @@ namespace mola
  *          \sin(e + \delta)) \f]
  *
  * where \f$ \delta \f$ (`d_elevation_deg`) is what must be added to the
- * reported elevation (true minus reported). Range and azimuth do not change.
- * The beam origin is the sensor origin, unless `beam_origin_m` gives the
+ * reported elevation (true minus reported). The range does not change, and
+ * neither does the azimuth as long as the corrected elevation stays within
+ * +-90 degrees. The beam origin is the sensor origin, unless `beam_origin_m` gives the
  * radius \f$ b \f$ of a circle of beam origins,
  * \f$ o = b (\cos\theta, \sin\theta, 0) \f$ at the encoder angle
  * \f$ \theta \f$ of the point. All operations are done in double precision and
@@ -67,7 +68,13 @@ namespace mola
  *   # beam_origin_m: 0.015  # optional
  * \endcode
  *
- * A per-ring table needs a per-point `ring` field (uint8, uint16 or float).
+ * `d_elevation_deg` values must be within (-90, 90) degrees. A per-ring table
+ * needs a per-point `ring` field (uint8, uint16 or float); float values are
+ * rounded to the nearest ring, and negative or non-finite ones have no row.
+ *
+ * The correction is meant to be applied once, where the cloud is created:
+ * mola::RawDataSourceBase does it for data sources, and never for filters
+ * (mola::FilterBase), whose input was already corrected by its source.
  *
  * This class is thread safe.
  *
@@ -94,12 +101,16 @@ class LidarBeamCorrection
    * above.
    * \param source Where `c` comes from; it is only used in the summaries
    * returned by apply().
-   * \exception std::exception On malformed contents, unknown keys, or a
-   * sensor defined twice. */
+   * \exception std::exception On malformed contents, unknown keys, values out
+   * of range, or a sensor defined twice. */
   void loadFromYaml(const mrpt::containers::yaml& c, const std::string& source);
 
   /** True if no correction is defined: apply() does nothing. */
-  [[nodiscard]] bool empty() const { return sensors_.empty(); }
+  [[nodiscard]] bool empty() const
+  {
+    const std::lock_guard<std::mutex> lck(mtx_);
+    return sensors_.empty();
+  }
 
   /** Corrects the point cloud of `obs`, in place, if there is a correction
    * for `streamName` (if not empty) or, otherwise, for its `sensorLabel`.
@@ -131,7 +142,7 @@ class LidarBeamCorrection
   using weak_cloud_t = std::weak_ptr<mrpt::maps::CPointsMap>;
 
   std::map<std::string, Sensor> sensors_;  //!< by sensor label or stream name
-  std::mutex                    mtx_;
+  mutable std::mutex            mtx_;
 
   /** Clouds already corrected and still alive somewhere. */
   std::set<weak_cloud_t, std::owner_less<weak_cloud_t>> corrected_;

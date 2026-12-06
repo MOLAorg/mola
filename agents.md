@@ -101,7 +101,8 @@ All plugin modules derive from these virtual base classes:
   - Its common parameters include an opt-in, per-sensor LiDAR beam elevation
     correction (`lidar_beam_correction`, `lidar_beam_correction_file`, or the
     env var `MOLA_BEAM_CORRECTION_YAML`; math in `utils/LidarBeamCorrection.h`),
-    applied once per cloud in `sendObservationsToFrontEnds()`. The corrections
+    applied once per cloud in `sendObservationsToFrontEnds()`, by data sources
+    only: never by a `FilterBase`, where the parameters are an error. The corrections
     of each instance are kept in a side table in `RawDataSourceBase.cpp`, not
     in a data member, so the class layout does not change. Modules with
     random access (`OfflineDatasetSource`) must also call

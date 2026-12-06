@@ -45,6 +45,15 @@ double finiteNumber(const mrpt::containers::yaml& n, const std::string& what)
   ASSERTMSG_(std::isfinite(v), what + " must be a finite number");
   return v;
 }
+
+/** An elevation offset [deg]: larger ones can only be a mistake, and would
+ * take beams past the vertical. */
+double elevationOffset(const mrpt::containers::yaml& n, const std::string& what)
+{
+  const double deg = finiteNumber(n, what);
+  ASSERTMSG_(std::abs(deg) < 90.0, what + " must be within (-90, 90) degrees");
+  return deg;
+}
 }  // namespace
 
 void LidarBeamCorrection::loadFromYaml(const mrpt::containers::yaml& c, const std::string& source)
@@ -84,7 +93,7 @@ void LidarBeamCorrection::loadFromYaml(const mrpt::containers::yaml& c, const st
       for (const auto& [k, v] : dElevation.asMap())
       {
         const int    ring = k.as<int>();
-        const double deg  = finiteNumber(mrpt::containers::yaml(v), "d_elevation_deg of a ring");
+        const double deg  = elevationOffset(mrpt::containers::yaml(v), "d_elevation_deg of a ring");
         ASSERTMSG_(ring >= 0, mrpt::format("Invalid ring index %i", ring));
         if (table.size() <= static_cast<std::size_t>(ring))
         {
@@ -108,7 +117,7 @@ void LidarBeamCorrection::loadFromYaml(const mrpt::containers::yaml& c, const st
     }
     else
     {
-      const double deg         = finiteNumber(dElevation, "d_elevation_deg");
+      const double deg         = elevationOffset(dElevation, "d_elevation_deg");
       s.correction.d_elevation = mrpt::DEG2RAD(deg);
       s.summary += number(deg);
     }
@@ -219,7 +228,7 @@ std::size_t LidarBeamCorrection::correctPointCloud(
           "A per-ring LiDAR beam correction needs a per-point '%s' field (uint8, uint16 or float)",
           RING_FIELD));
 
-  // Returns a ring beyond the table for values that are not a ring.
+  // Returns a ring beyond the table for values that are not a ring of it.
   const auto ringOf = [&](std::size_t i) -> std::size_t
   {
     if (useU16)
@@ -230,9 +239,13 @@ std::size_t LidarBeamCorrection::correctPointCloud(
     {
       return (*ringsU8)[i];
     }
+    // Negative, non-finite and too large values have no row:
     const float r = (*ringsF)[i];
-    return std::isfinite(r) ? static_cast<std::size_t>(std::max(0.0F, std::round(r)))
-                            : table.size();
+    if (!(r >= 0.0F) || r >= static_cast<float>(table.size()))
+    {
+      return table.size();
+    }
+    return static_cast<std::size_t>(std::round(r));
   };
 
   const double b       = c.beam_origin_m;
