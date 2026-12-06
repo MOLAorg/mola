@@ -1,0 +1,645 @@
+/*               _
+ _ __ ___   ___ | | __ _
+| '_ ` _ \ / _ \| |/ _` | Modular Optimization framework for
+| | | | | | (_) | | (_| | Localization and mApping (MOLA)
+|_| |_| |_|\___/|_|\__,_| https://github.com/MOLAorg/mola
+
+ Copyright (C) 2018-2026 Jose Luis Blanco, University of Almeria,
+                         and individual contributors.
+ SPDX-License-Identifier: GPL-3.0
+ See LICENSE for full license information.
+*/
+
+/**
+ * @file   test_lidar_beam_correction.cpp
+ * @brief  Unit tests for LidarBeamCorrection and its use in RawDataSourceBase
+ * @author Jose Luis Blanco Claraco
+ * @date   Dec 6, 2026
+ */
+
+#include <mola_kernel/interfaces/RawDataConsumer.h>
+#include <mola_kernel/interfaces/RawDataSourceBase.h>
+#include <mola_kernel/utils/LidarBeamCorrection.h>
+#include <mrpt/core/bits_math.h>
+#include <mrpt/core/exceptions.h>
+#include <mrpt/maps/CGenericPointsMap.h>
+#include <mrpt/obs/CObservationIMU.h>
+#include <mrpt/obs/CObservationPointCloud.h>
+
+#include <cmath>
+#include <cstdlib>  // setenv / unsetenv
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace mola
+{
+/** A data source that sends whatever the test gives it. */
+class MockSource : public RawDataSourceBase
+{
+  DEFINE_MRPT_OBJECT(MockSource, mola)
+ public:
+  MockSource()           = default;
+  ~MockSource() override = default;
+
+  void spinOnce() override {}
+
+  void send(const CObservation::Ptr& obs) { sendObservationsToFrontEnds(obs); }
+
+  /** What a module with random access to its observations does on creation. */
+  void create(const CObservation::Ptr& obs, const std::string& topic)
+  {
+    applyLidarBeamCorrection(obs, topic);
+  }
+
+ protected:
+  void initialize_rds(const Yaml&) override {}
+};
+}  // namespace mola
+IMPLEMENTS_MRPT_OBJECT(MockSource, mola::RawDataSourceBase, mola)
+
+namespace
+{
+using mrpt::maps::CGenericPointsMap;
+using mrpt::obs::CObservationPointCloud;
+
+constexpr std::size_t NUM_RINGS       = 8;
+constexpr std::size_t POINTS_PER_RING = 90;
+constexpr std::size_t FIRST_REGULAR   = 6;  //!< index of the first regular point
+
+enum class RingType
+{
+  None,
+  UInt16,
+  UInt8,
+  Float
+};
+
+struct Consumer : mola::RawDataConsumer
+{
+  void onNewObservation(const mola::CObservation::ConstPtr& o) override { received.push_back(o); }
+
+  std::vector<mola::CObservation::ConstPtr> received;
+};
+
+double elevationOfRing(std::size_t ring)
+{
+  return mrpt::DEG2RAD(-15.0 + 4.0 * static_cast<double>(ring));
+}
+
+mrpt::math::TPoint3D direction(double elevation, double azimuth)
+{
+  return {
+      std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth),
+      std::sin(elevation)};
+}
+
+/** A synthetic scan: a few special points that must never change, then
+ *  NUM_RINGS x POINTS_PER_RING regular ones, each on the ray of its ring from
+ *  a beam origin at radius `beamOrigin`. */
+CGenericPointsMap::Ptr makeCloud(RingType ringType, double beamOrigin = 0)
+{
+  auto pc = CGenericPointsMap::Create();
+  pc->registerField_float("intensity");
+  switch (ringType)
+  {
+    case RingType::UInt16:
+      pc->registerField_uint16("ring");
+      break;
+    case RingType::UInt8:
+      pc->registerField_uint8("ring");
+      break;
+    case RingType::Float:
+      pc->registerField_float("ring");
+      break;
+    case RingType::None:
+      break;
+  }
+
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+
+  // The last one is closer than 1 cm to its beam origin:
+  const auto near = mrpt::math::TPoint3D(0, 0, 0.001) + (beamOrigin + 0.003) * direction(0, -0.5);
+
+  std::vector<mrpt::math::TPoint3Df> pts = {
+      {0.0F, 0.0F, 0.0F},
+      {0.0F, 0.0F, 0.0F},
+      {nan, 1.0F, 2.0F},
+      {1.0F, inf, 2.0F},
+      {1.0F, 2.0F, nan},
+      {static_cast<float>(near.x), static_cast<float>(near.y), static_cast<float>(near.z)},
+  };
+  ASSERT_EQUAL_(pts.size(), FIRST_REGULAR);
+  std::vector<std::size_t> rings(pts.size(), 1);
+
+  for (std::size_t ring = 0; ring < NUM_RINGS; ring++)
+  {
+    for (std::size_t k = 0; k < POINTS_PER_RING; k++)
+    {
+      const double azimuth = mrpt::DEG2RAD(4.0 * static_cast<double>(k) - 179.0);
+      const double range   = 2.0 + 0.7 * static_cast<double>(k) + 3.0 * static_cast<double>(ring);
+      const auto   p       = mrpt::math::TPoint3D(beamOrigin * direction(0, azimuth)) +
+                     range * direction(elevationOfRing(ring), azimuth);
+      pts.emplace_back(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+      rings.push_back(ring);
+    }
+  }
+
+  pc->resize(pts.size());
+  for (std::size_t i = 0; i < pts.size(); i++)
+  {
+    pc->setPointFast(i, pts[i].x, pts[i].y, pts[i].z);
+    pc->setPointField_float(i, "intensity", static_cast<float>(i));
+    switch (ringType)
+    {
+      case RingType::UInt16:
+        pc->setPointField_uint16(i, "ring", static_cast<uint16_t>(rings[i]));
+        break;
+      case RingType::UInt8:
+        pc->setPointField_uint8(i, "ring", static_cast<uint8_t>(rings[i]));
+        break;
+      case RingType::Float:
+        pc->setPointField_float(i, "ring", static_cast<float>(rings[i]));
+        break;
+      case RingType::None:
+        break;
+    }
+  }
+  return pc;
+}
+
+CObservationPointCloud::Ptr makeObservation(
+    const std::string& label, RingType ringType = RingType::UInt16, double beamOrigin = 0)
+{
+  auto obs         = CObservationPointCloud::Create();
+  obs->sensorLabel = label;
+  obs->pointcloud  = makeCloud(ringType, beamOrigin);
+  return obs;
+}
+
+CGenericPointsMap::Ptr cloneCloud(const mrpt::maps::CPointsMap::Ptr& pc)
+{
+  return std::dynamic_pointer_cast<CGenericPointsMap>(pc->duplicateGetSmartPtr());
+}
+
+template <typename T>
+bool sameBytes(const mrpt::aligned_std_vector<T>& a, const mrpt::aligned_std_vector<T>& b)
+{
+  return a.size() == b.size() &&
+         (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+
+/** True if point `i` has exactly the same x, y, z in both clouds. */
+bool samePoint(const mrpt::maps::CPointsMap& a, const mrpt::maps::CPointsMap& b, std::size_t i)
+{
+  return std::memcmp(&a.getPointsBufferRef_x()[i], &b.getPointsBufferRef_x()[i], 4) == 0 &&
+         std::memcmp(&a.getPointsBufferRef_y()[i], &b.getPointsBufferRef_y()[i], 4) == 0 &&
+         std::memcmp(&a.getPointsBufferRef_z()[i], &b.getPointsBufferRef_z()[i], 4) == 0;
+}
+
+bool sameCoordinates(const mrpt::maps::CPointsMap& a, const mrpt::maps::CPointsMap& b)
+{
+  return sameBytes(a.getPointsBufferRef_x(), b.getPointsBufferRef_x()) &&
+         sameBytes(a.getPointsBufferRef_y(), b.getPointsBufferRef_y()) &&
+         sameBytes(a.getPointsBufferRef_z(), b.getPointsBufferRef_z());
+}
+
+/** True if all fields but x, y, z are the same in both clouds. */
+bool sameOtherFields(const CGenericPointsMap& a, const CGenericPointsMap& b)
+{
+  if (a.float_fields().size() != b.float_fields().size())
+  {
+    return false;
+  }
+  for (const auto& [name, values] : a.float_fields())
+  {
+    if (!sameBytes(values, *b.getPointsBufferRef_float_field(name)))
+    {
+      return false;
+    }
+  }
+  for (const auto& name : a.getPointFieldNames_uint16())
+  {
+    if (!sameBytes(
+            *a.getPointsBufferRef_uint16_field(name), *b.getPointsBufferRef_uint16_field(name)))
+    {
+      return false;
+    }
+  }
+  for (const auto& name : a.getPointFieldNames_uint8())
+  {
+    if (!sameBytes(
+            *a.getPointsBufferRef_uint8_field(name), *b.getPointsBufferRef_uint8_field(name)))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Checks that the regular points of `ring` are (`moved`) or are not on the
+ *  rays of that ring raised by `dElevation`, with range and azimuth kept. */
+void checkRing(
+    const mrpt::maps::CPointsMap& corrected, const mrpt::maps::CPointsMap& original,
+    std::size_t ring, double dElevation, bool moved, double beamOrigin = 0)
+{
+  for (std::size_t k = 0; k < POINTS_PER_RING; k++)
+  {
+    const std::size_t i = FIRST_REGULAR + ring * POINTS_PER_RING + k;
+    if (!moved)
+    {
+      ASSERT_(samePoint(corrected, original, i));
+      continue;
+    }
+    const double azimuth  = mrpt::DEG2RAD(4.0 * static_cast<double>(k) - 179.0);
+    const double range    = 2.0 + 0.7 * static_cast<double>(k) + 3.0 * static_cast<double>(ring);
+    const auto   expected = mrpt::math::TPoint3D(beamOrigin * direction(0, azimuth)) +
+                          range * direction(elevationOfRing(ring) + dElevation, azimuth);
+    mrpt::math::TPoint3D p;
+    corrected.getPoint(i, p.x, p.y, p.z);
+    // The inputs were rounded to float, and so is the result:
+    ASSERT_LT_((p - expected).norm(), 2e-5 * (1.0 + range));
+    ASSERT_(!samePoint(corrected, original, i));
+  }
+}
+
+void checkSpecialPointsUntouched(
+    const mrpt::maps::CPointsMap& corrected, const mrpt::maps::CPointsMap& original)
+{
+  for (std::size_t i = 0; i < FIRST_REGULAR; i++)
+  {
+    ASSERTMSG_(samePoint(corrected, original, i), mrpt::format("Special point %zu changed", i));
+  }
+  // In particular, null points are still null:
+  for (std::size_t i = 0; i < 2; i++)
+  {
+    ASSERT_EQUAL_(corrected.getPointsBufferRef_x()[i], 0.0F);
+    ASSERT_EQUAL_(corrected.getPointsBufferRef_y()[i], 0.0F);
+    ASSERT_EQUAL_(corrected.getPointsBufferRef_z()[i], 0.0F);
+  }
+}
+
+mola::Yaml yamlFromText(const std::string& text) { return mola::Yaml::FromText(text); }
+
+bool throws(const std::function<void()>& f)
+{
+  try
+  {
+    f();
+  }
+  catch (const std::exception&)
+  {
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+
+void test_off_leaves_cloud_identical()
+{
+  mola::LidarBeamCorrection corr;
+  ASSERT_(corr.empty());
+
+  const auto obs      = makeObservation("lidar");
+  const auto original = cloneCloud(obs->pointcloud);
+
+  ASSERT_(!corr.apply(obs, "/lidar/points").has_value());
+  ASSERT_(sameCoordinates(*obs->pointcloud, *original));
+  ASSERT_(sameOtherFields(*cloneCloud(obs->pointcloud), *original));
+}
+
+void test_uniform_offset()
+{
+  constexpr double D_DEG = 0.75;
+
+  for (const double beamOrigin : {0.0, 0.02})
+  {
+    mola::LidarBeamCorrection corr;
+    corr.loadFromYaml(
+        yamlFromText(
+            mrpt::format("lidar: { d_elevation_deg: %f, beam_origin_m: %f }", D_DEG, beamOrigin)),
+        "yaml");
+
+    // No ring field is needed for a uniform correction:
+    const auto obs      = makeObservation("lidar", RingType::None, beamOrigin);
+    const auto original = cloneCloud(obs->pointcloud);
+
+    const auto summary = corr.apply(obs);
+    ASSERT_(summary.has_value());
+    ASSERT_EQUAL_(
+        *summary, mrpt::format(
+                      "lidar_beam_correction: sensor='lidar' sensorLabel='lidar' "
+                      "d_elevation_deg=0.75 beam_origin_m=%s (source: yaml)",
+                      beamOrigin == 0 ? "0" : "0.02"));
+
+    for (std::size_t ring = 0; ring < NUM_RINGS; ring++)
+    {
+      checkRing(*obs->pointcloud, *original, ring, mrpt::DEG2RAD(D_DEG), true, beamOrigin);
+    }
+    checkSpecialPointsUntouched(*obs->pointcloud, *original);
+    ASSERT_(sameOtherFields(*cloneCloud(obs->pointcloud), *original));
+  }
+}
+
+void test_per_ring_table_and_ring_types()
+{
+  // Rows for rings 1, 2 and 5 only; ring 20 does not exist in the clouds.
+  const std::string table = "lidar: { d_elevation_deg: { 1: 0.5, 2: -0.25, 5: 1.0, 20: 3.0 } }";
+
+  for (const auto ringType : {RingType::UInt16, RingType::UInt8, RingType::Float})
+  {
+    mola::LidarBeamCorrection corr;
+    corr.loadFromYaml(yamlFromText(table), "yaml");
+
+    const auto obs      = makeObservation("lidar", ringType);
+    const auto original = cloneCloud(obs->pointcloud);
+
+    const auto summary = corr.apply(obs);
+    ASSERT_(summary.has_value());
+    ASSERT_EQUAL_(
+        *summary, std::string("lidar_beam_correction: sensor='lidar' sensorLabel='lidar' "
+                              "d_elevation_deg={1: 0.5, 2: -0.25, 5: 1, 20: 3} beam_origin_m=0 "
+                              "(source: yaml)"));
+
+    for (std::size_t ring = 0; ring < NUM_RINGS; ring++)
+    {
+      double dDeg = 0;
+      switch (ring)
+      {
+        case 1:
+          dDeg = 0.5;
+          break;
+        case 2:
+          dDeg = -0.25;
+          break;
+        case 5:
+          dDeg = 1.0;
+          break;
+        default:
+          break;
+      }
+      checkRing(*obs->pointcloud, *original, ring, mrpt::DEG2RAD(dDeg), dDeg != 0);
+    }
+    checkSpecialPointsUntouched(*obs->pointcloud, *original);
+    ASSERT_(sameOtherFields(*cloneCloud(obs->pointcloud), *original));
+  }
+
+  // A table cannot be used without the ring of each point:
+  mola::LidarBeamCorrection corr;
+  corr.loadFromYaml(yamlFromText(table), "yaml");
+  ASSERT_(throws([&]() { corr.apply(makeObservation("lidar", RingType::None)); }));
+}
+
+void test_not_applied_twice()
+{
+  mola::LidarBeamCorrection corr;
+  corr.loadFromYaml(yamlFromText("/lidar/points: { d_elevation_deg: 0.3 }"), "yaml");
+
+  const auto obs      = makeObservation("lidar");
+  const auto original = cloneCloud(obs->pointcloud);
+
+  // Matched by the name of its stream, not by its label:
+  ASSERT_(!corr.apply(obs).has_value());
+  ASSERT_(sameCoordinates(*obs->pointcloud, *original));
+
+  ASSERT_(corr.apply(obs, "/lidar/points").has_value());
+  const auto once = cloneCloud(obs->pointcloud);
+  ASSERT_(!sameCoordinates(*once, *original));
+
+  // The same observation again, and another one sharing the same cloud:
+  ASSERT_(!corr.apply(obs, "/lidar/points").has_value());
+  auto sharing         = CObservationPointCloud::Create();
+  sharing->sensorLabel = "lidar";
+  sharing->pointcloud  = obs->pointcloud;
+  ASSERT_(!corr.apply(sharing, "/lidar/points").has_value());
+  ASSERT_(sameCoordinates(*obs->pointcloud, *once));
+
+  // Many other clouds come and go; each one is corrected, and reported once:
+  for (int i = 0; i < 300; i++)
+  {
+    const auto other = makeObservation("lidar");
+    ASSERT_(!corr.apply(other, "/lidar/points").has_value());
+    ASSERT_(sameCoordinates(*other->pointcloud, *once));
+  }
+  ASSERT_(!corr.apply(obs, "/lidar/points").has_value());
+  ASSERT_(sameCoordinates(*obs->pointcloud, *once));
+}
+
+void test_two_sensors()
+{
+  // Two LiDARs in one source: each correction only reaches the sensor it
+  // names, and a sensor that is not named is left untouched.
+  mola::LidarBeamCorrection corr;
+  corr.loadFromYaml(
+      yamlFromText("/front/points: { d_elevation_deg: 0.4 }\nrear: { d_elevation_deg: -0.2 }"),
+      "yaml");
+
+  const auto front = makeObservation("front");
+  const auto rear  = makeObservation("rear");
+  const auto top   = makeObservation("top");
+  const auto ref   = cloneCloud(front->pointcloud);
+
+  ASSERT_(corr.apply(front, "/front/points").has_value());
+  ASSERT_(corr.apply(rear, "/rear/points").has_value());
+  ASSERT_(!corr.apply(top, "/top/points").has_value());
+
+  for (std::size_t ring = 0; ring < NUM_RINGS; ring++)
+  {
+    checkRing(*front->pointcloud, *ref, ring, mrpt::DEG2RAD(0.4), true);
+    checkRing(*rear->pointcloud, *ref, ring, mrpt::DEG2RAD(-0.2), true);
+  }
+  ASSERT_(sameCoordinates(*top->pointcloud, *ref));
+  ASSERT_(sameOtherFields(*cloneCloud(top->pointcloud), *ref));
+
+  // A sensor named in the configuration must provide point clouds:
+  auto imu         = mrpt::obs::CObservationIMU::Create();
+  imu->sensorLabel = "rear";
+  ASSERT_(throws([&]() { corr.apply(imu); }));
+  imu->sensorLabel = "imu";
+  ASSERT_(!corr.apply(imu).has_value());
+}
+
+void test_invalid_configurations()
+{
+  for (const std::string text : {
+           "lidar: { beam_origin_m: 0.01 }",
+           "lidar: { d_elevation_deg: 0.1, d_azimuth_deg: 0.1 }",
+           "lidar: { d_elevation_deg: { -1: 0.1 } }",
+           "lidar: { d_elevation_deg: .nan }",
+           "[1, 2]",
+       })
+  {
+    mola::LidarBeamCorrection corr;
+    ASSERT_(throws([&]() { corr.loadFromYaml(yamlFromText(text), "yaml"); }));
+  }
+}
+
+/** One run of a data source with two consumers. Returns the logged lines. */
+std::vector<std::string> runSource(
+    const std::string& cfg, const CObservationPointCloud::Ptr& lidar,
+    const CObservationPointCloud::Ptr& other)
+{
+  mola::MockSource         source;
+  std::vector<std::string> log;
+  source.logRegisterCallback([&log](
+                                 std::string_view msg, const mrpt::system::VerbosityLevel,
+                                 std::string_view, const mrpt::Clock::time_point)
+                             { log.emplace_back(msg); });
+  source.initialize(yamlFromText(cfg));
+
+  Consumer c1;
+  Consumer c2;
+  source.attachToDataConsumer(c1);
+  source.attachToDataConsumer(c2);
+
+  // Offline access and live delivery of the same objects, twice:
+  source.create(lidar, "/lidar/points");
+  source.create(other, "/other/points");
+  for (int i = 0; i < 2; i++)
+  {
+    source.send(lidar);
+    source.send(other);
+  }
+  ASSERT_EQUAL_(c1.received.size(), 4U);
+  ASSERT_EQUAL_(c2.received.size(), 4U);
+  ASSERT_(c1.received.front() == lidar && c2.received.front() == lidar);
+  return log;
+}
+
+void test_data_source()
+{
+  namespace fs              = std::filesystem;
+  const char* const ENV_VAR = "MOLA_BEAM_CORRECTION_YAML";
+
+  const fs::path file = fs::temp_directory_path() / "mola_test_lidar_beam_correction.yaml";
+  {
+    std::ofstream f(file);
+    f << "/lidar/points:\n  d_elevation_deg: 0.6\n";
+  }
+
+  const auto original = makeCloud(RingType::UInt16);
+  const auto expected = [&](double dDeg)
+  {
+    auto                                        pc = cloneCloud(original);
+    mola::LidarBeamCorrection::SensorCorrection c;
+    c.d_elevation = mrpt::DEG2RAD(dDeg);
+    ASSERT_EQUAL_(
+        mola::LidarBeamCorrection::correctPointCloud(*pc, c), NUM_RINGS * POINTS_PER_RING);
+    return pc;
+  };
+  const std::string prefix = "lidar_beam_correction: sensor='/lidar/points' sensorLabel='lidar' ";
+
+  // 1) Not configured, with the variable unset or empty: nothing changes and
+  // nothing is logged.
+  for (const bool emptyVariable : {false, true})
+  {
+    ::unsetenv(ENV_VAR);
+    if (emptyVariable)
+    {
+      ::setenv(ENV_VAR, "", 1);
+    }
+    const auto lidar = makeObservation("lidar");
+    const auto other = makeObservation("other");
+    const auto log   = runSource("{}", lidar, other);
+    ASSERT_(log.empty());
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *original));
+    ASSERT_(sameCoordinates(*other->pointcloud, *original));
+    ASSERT_(sameOtherFields(*cloneCloud(lidar->pointcloud), *original));
+  }
+
+  // 2) From the environment: corrected once, reported once, other sensors
+  // untouched.
+  {
+    ::setenv(ENV_VAR, file.string().c_str(), 1);
+    const auto lidar = makeObservation("lidar");
+    const auto other = makeObservation("other");
+    const auto log   = runSource("{}", lidar, other);
+    ASSERT_EQUAL_(log.size(), 1U);
+    ASSERT_EQUAL_(
+        log.front(), prefix + "d_elevation_deg=0.6 beam_origin_m=0 (source: environment, file " +
+                         file.string() + ")");
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expected(0.6)));
+    ASSERT_(sameCoordinates(*other->pointcloud, *original));
+    ASSERT_(sameOtherFields(*cloneCloud(lidar->pointcloud), *original));
+  }
+
+  // 3) The parameters of the module take precedence over the environment:
+  {
+    const auto lidar = makeObservation("lidar");
+    const auto other = makeObservation("other");
+    const auto log   = runSource(
+          "lidar_beam_correction:\n  /lidar/points:\n    d_elevation_deg: -0.1\n", lidar, other);
+    ASSERT_EQUAL_(log.size(), 1U);
+    ASSERT_EQUAL_(log.front(), prefix + "d_elevation_deg=-0.1 beam_origin_m=0 (source: yaml)");
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expected(-0.1)));
+    ASSERT_(sameCoordinates(*other->pointcloud, *original));
+  }
+  ::unsetenv(ENV_VAR);
+
+  // 4) From a file named in the parameters, here matching by sensor label:
+  {
+    {
+      std::ofstream f(file);
+      f << "other:\n  d_elevation_deg: 0.2\n";
+    }
+    const auto lidar = makeObservation("lidar");
+    const auto other = makeObservation("other");
+    const auto log   = runSource("lidar_beam_correction_file: " + file.string(), lidar, other);
+    ASSERT_EQUAL_(log.size(), 1U);
+    ASSERT_EQUAL_(
+        log.front(),
+        "lidar_beam_correction: sensor='other' sensorLabel='other' "
+        "d_elevation_deg=0.2 beam_origin_m=0 (source: file " +
+            file.string() + ")");
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *original));
+    ASSERT_(sameCoordinates(*other->pointcloud, *expected(0.2)));
+  }
+
+  // 5) Invalid: both parameters at once, and a file that does not exist.
+  {
+    mola::MockSource source;
+    ASSERT_(throws(
+        [&]()
+        {
+          source.initialize(yamlFromText(
+              "lidar_beam_correction: { lidar: { d_elevation_deg: 0.1 } }\n"
+              "lidar_beam_correction_file: " +
+              file.string()));
+        }));
+  }
+  fs::remove(file);
+  {
+    mola::MockSource source;
+    ASSERT_(throws(
+        [&]()
+        { source.initialize(yamlFromText("lidar_beam_correction_file: " + file.string())); }));
+  }
+}
+}  // namespace
+
+int main()
+{
+  try
+  {
+    test_off_leaves_cloud_identical();
+    test_uniform_offset();
+    test_per_ring_table_and_ring_types();
+    test_not_applied_twice();
+    test_two_sensors();
+    test_invalid_configurations();
+    test_data_source();
+    std::cout << "All LidarBeamCorrection tests passed.\n";
+    return 0;
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << "Test failed: " << e.what() << "\n";
+    return 1;
+  }
+}

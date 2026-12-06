@@ -48,3 +48,10 @@ mola_add_test(
   LINK_LIBRARIES
     mola::mola_kernel
 )
+
+mola_add_test(
+  TARGET  test-lidar-beam-correction
+  SOURCES test_lidar_beam_correction.cpp
+  LINK_LIBRARIES
+    mola::mola_kernel
+)

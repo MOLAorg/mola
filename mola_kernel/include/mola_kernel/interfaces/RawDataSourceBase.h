@@ -21,6 +21,7 @@
 #include <mola_kernel/Yaml.h>
 #include <mola_kernel/interfaces/ExecutableBase.h>
 #include <mola_kernel/interfaces/RawDataConsumer.h>
+#include <mola_kernel/utils/LidarBeamCorrection.h>
 #include <mrpt/core/WorkerThreadsPool.h>
 #include <mrpt/core/initializer.h>
 #include <mrpt/core/pimpl.h>
@@ -29,6 +30,12 @@
 #include <mrpt/version.h>  // MRPT_VERSION
 
 #include <mutex>
+#include <string>
+
+/** Feature macro: when defined, RawDataSourceBase offers
+ *  applyLidarBeamCorrection() and the `lidar_beam_correction` parameters.
+ *  Lets out-of-repo modules detect the feature at compile time. */
+#define MOLA_KERNEL_RDS_HAS_LIDAR_BEAM_CORRECTION 1
 
 namespace mola
 {
@@ -66,6 +73,23 @@ class RawDataSourceBase : public mola::ExecutableBase
    * observations.
    * - `quit_mola_app_on_dataset_end`: (Default=false) Quits the MOLA app when
    * end of dataset is reached.
+   * - `lidar_beam_correction`: (Default=none) Corrections of the elevation of
+   * the LiDAR beams of selected sensors, applied to their point clouds before
+   * any consumer sees them: a map with one entry per sensor label or topic,
+   * see mola::LidarBeamCorrection.
+   * - `lidar_beam_correction_file`: (Default=none) Path to a YAML file with
+   * such a map, as an alternative to the former (giving both is an error).
+   *
+   * If none of the last two is given, the environment variable
+   * `MOLA_BEAM_CORRECTION_YAML` (unset or empty: no correction) is taken as
+   * `lidar_beam_correction_file`, which allows enabling the correction in
+   * applications that build this module configuration internally.
+   *
+   * For each corrected sensor, one line is logged with its first corrected
+   * cloud: `lidar_beam_correction: sensor='<key>' sensorLabel='<label>'
+   * d_elevation_deg=<value|{ring: value, ...}> beam_origin_m=<value> (source:
+   * yaml|file <path>|environment, file <path>)`. Nothing is logged if there
+   * is no correction.
    */
   void initialize(const Yaml& cfg) override final;
 
@@ -77,6 +101,19 @@ class RawDataSourceBase : public mola::ExecutableBase
  protected:
   /** Send an observation to the associated target front-ends */
   void sendObservationsToFrontEnds(const CObservation::Ptr& obs);
+
+  /** Applies the LiDAR beam correction of the common parameters, if one is
+   * defined for `topic` (if given) or for the sensor label of `obs`. Does
+   * nothing otherwise, or if this point cloud was already corrected.
+   *
+   * It is called for every observation sent with
+   * sendObservationsToFrontEnds(). Modules that also hand out observations
+   * by other means (e.g. mola::OfflineDatasetSource) must call it on each
+   * observation they create, so all consumers get corrected clouds; those
+   * that read named streams (e.g. ROS topics) should pass the name too, so a
+   * correction can be defined for a topic, whatever its sensor label is.
+   */
+  void applyLidarBeamCorrection(const CObservation::Ptr& obs, const std::string& topic = {}) const;
 
   /** Make sure the observation is loaded in memory (for externally-stored
    * classes), etc. Only has effect if the option `force_load_lazy_load` was
@@ -110,6 +147,9 @@ class RawDataSourceBase : public mola::ExecutableBase
   /** Optional real-time GUI view of sensor data. Viewers indexed by
    * sensor_label */
   std::map<std::string, mrpt::pimpl<SensorViewerImpl>> sensor_preview_gui_;
+
+  /** Optional corrections of LiDAR point clouds, by sensor label or topic */
+  mutable LidarBeamCorrection lidar_beam_correction_;
 
   bool force_load_lazy_load_         = false;
   bool quit_mola_app_on_dataset_end_ = false;

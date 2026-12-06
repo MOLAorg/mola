@@ -43,6 +43,7 @@ set(LIB_SRCS
   src/interfaces/TransformTreeSource.cpp
   src/interfaces/VizInterface.cpp
   src/LogHub.cpp
+  src/utils/LidarBeamCorrection.cpp
   src/utils/parallelism.cpp
   src/utils/simplemap_attach_observations.cpp
   src/utils/Synchronizer.cpp
@@ -78,6 +79,7 @@ set(LIB_PUBLIC_HDRS
   include/mola_kernel/LogHub.h
   include/mola_kernel/MinimalModuleContainer.h
   include/mola_kernel/pretty_print_exception.h
+  include/mola_kernel/utils/LidarBeamCorrection.h
   include/mola_kernel/utils/parallelism.h
   include/mola_kernel/utils/RegexCache.h
   include/mola_kernel/utils/Synchronizer.h
