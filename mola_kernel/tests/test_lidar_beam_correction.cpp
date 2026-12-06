@@ -31,8 +31,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -480,6 +482,16 @@ void test_invalid_configurations()
   }
 }
 
+/** The synthetic scan with all its regular points raised by `dDeg`. */
+CGenericPointsMap::Ptr expectedCloud(double dDeg)
+{
+  auto                                        pc = makeCloud(RingType::UInt16);
+  mola::LidarBeamCorrection::SensorCorrection c;
+  c.d_elevation = mrpt::DEG2RAD(dDeg);
+  ASSERT_EQUAL_(mola::LidarBeamCorrection::correctPointCloud(*pc, c), NUM_RINGS * POINTS_PER_RING);
+  return pc;
+}
+
 /** One run of a data source with two consumers. Returns the logged lines. */
 std::vector<std::string> runSource(
     const std::string& cfg, const CObservationPointCloud::Ptr& lidar,
@@ -523,17 +535,8 @@ void test_data_source()
     f << "/lidar/points:\n  d_elevation_deg: 0.6\n";
   }
 
-  const auto original = makeCloud(RingType::UInt16);
-  const auto expected = [&](double dDeg)
-  {
-    auto                                        pc = cloneCloud(original);
-    mola::LidarBeamCorrection::SensorCorrection c;
-    c.d_elevation = mrpt::DEG2RAD(dDeg);
-    ASSERT_EQUAL_(
-        mola::LidarBeamCorrection::correctPointCloud(*pc, c), NUM_RINGS * POINTS_PER_RING);
-    return pc;
-  };
-  const std::string prefix = "lidar_beam_correction: sensor='/lidar/points' sensorLabel='lidar' ";
+  const auto        original = makeCloud(RingType::UInt16);
+  const std::string prefix   = "lidar_beam_correction: sensor='/lidar/points' sensorLabel='lidar' ";
 
   // 1) Not configured, with the variable unset or empty: nothing changes and
   // nothing is logged.
@@ -564,7 +567,7 @@ void test_data_source()
     ASSERT_EQUAL_(
         log.front(), prefix + "d_elevation_deg=0.6 beam_origin_m=0 (source: environment, file " +
                          file.string() + ")");
-    ASSERT_(sameCoordinates(*lidar->pointcloud, *expected(0.6)));
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expectedCloud(0.6)));
     ASSERT_(sameCoordinates(*other->pointcloud, *original));
     ASSERT_(sameOtherFields(*cloneCloud(lidar->pointcloud), *original));
   }
@@ -577,7 +580,7 @@ void test_data_source()
           "lidar_beam_correction:\n  /lidar/points:\n    d_elevation_deg: -0.1\n", lidar, other);
     ASSERT_EQUAL_(log.size(), 1U);
     ASSERT_EQUAL_(log.front(), prefix + "d_elevation_deg=-0.1 beam_origin_m=0 (source: yaml)");
-    ASSERT_(sameCoordinates(*lidar->pointcloud, *expected(-0.1)));
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expectedCloud(-0.1)));
     ASSERT_(sameCoordinates(*other->pointcloud, *original));
   }
   ::unsetenv(ENV_VAR);
@@ -598,7 +601,7 @@ void test_data_source()
         "d_elevation_deg=0.2 beam_origin_m=0 (source: file " +
             file.string() + ")");
     ASSERT_(sameCoordinates(*lidar->pointcloud, *original));
-    ASSERT_(sameCoordinates(*other->pointcloud, *expected(0.2)));
+    ASSERT_(sameCoordinates(*other->pointcloud, *expectedCloud(0.2)));
   }
 
   // 5) Invalid: both parameters at once, and a file that does not exist.
@@ -621,6 +624,74 @@ void test_data_source()
         { source.initialize(yamlFromText("lidar_beam_correction_file: " + file.string())); }));
   }
 }
+
+void test_data_source_instances()
+{
+  ::unsetenv("MOLA_BEAM_CORRECTION_YAML");
+  const auto original = makeCloud(RingType::UInt16);
+  const auto config   = [](double dDeg)
+  {
+    return yamlFromText(
+        mrpt::format("lidar_beam_correction: { lidar: { d_elevation_deg: %f } }", dDeg));
+  };
+
+  // The corrections of one data source do not reach another one:
+  {
+    mola::MockSource a;
+    mola::MockSource b;
+    mola::MockSource none;
+    a.initialize(config(0.3));
+    b.initialize(config(-0.5));
+    none.initialize(yamlFromText("{}"));
+
+    const auto obsA    = makeObservation("lidar");
+    const auto obsB    = makeObservation("lidar");
+    const auto obsNone = makeObservation("lidar");
+    a.send(obsA);
+    b.send(obsB);
+    none.send(obsNone);
+    ASSERT_(sameCoordinates(*obsA->pointcloud, *expectedCloud(0.3)));
+    ASSERT_(sameCoordinates(*obsB->pointcloud, *expectedCloud(-0.5)));
+    ASSERT_(sameCoordinates(*obsNone->pointcloud, *original));
+  }
+
+  // Initializing a source again without a correction removes the former one:
+  {
+    mola::MockSource source;
+    source.initialize(config(0.3));
+    const auto first = makeObservation("lidar");
+    source.send(first);
+    ASSERT_(sameCoordinates(*first->pointcloud, *expectedCloud(0.3)));
+
+    source.initialize(yamlFromText("{}"));
+    const auto second = makeObservation("lidar");
+    source.send(second);
+    ASSERT_(sameCoordinates(*second->pointcloud, *original));
+  }
+
+  // A source created where another one was destroyed starts with none:
+  {
+    std::optional<mola::MockSource> slot;
+    slot.emplace();
+    const mola::MockSource* const address = &*slot;
+    slot->initialize(config(0.3));
+    const auto first = makeObservation("lidar");
+    slot->send(first);
+    ASSERT_(sameCoordinates(*first->pointcloud, *expectedCloud(0.3)));
+
+    slot.reset();
+    slot.emplace();
+    ASSERT_(address == &*slot);
+    const auto beforeInitialize = makeObservation("lidar");
+    slot->send(beforeInitialize);
+    ASSERT_(sameCoordinates(*beforeInitialize->pointcloud, *original));
+
+    slot->initialize(yamlFromText("{}"));
+    const auto afterInitialize = makeObservation("lidar");
+    slot->send(afterInitialize);
+    ASSERT_(sameCoordinates(*afterInitialize->pointcloud, *original));
+  }
+}
 }  // namespace
 
 int main()
@@ -634,6 +705,7 @@ int main()
     test_two_sensors();
     test_invalid_configurations();
     test_data_source();
+    test_data_source_instances();
     std::cout << "All LidarBeamCorrection tests passed.\n";
     return 0;
   }

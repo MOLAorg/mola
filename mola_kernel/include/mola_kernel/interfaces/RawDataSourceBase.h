@@ -21,7 +21,6 @@
 #include <mola_kernel/Yaml.h>
 #include <mola_kernel/interfaces/ExecutableBase.h>
 #include <mola_kernel/interfaces/RawDataConsumer.h>
-#include <mola_kernel/utils/LidarBeamCorrection.h>
 #include <mrpt/core/WorkerThreadsPool.h>
 #include <mrpt/core/initializer.h>
 #include <mrpt/core/pimpl.h>
@@ -147,9 +146,6 @@ class RawDataSourceBase : public mola::ExecutableBase
   /** Optional real-time GUI view of sensor data. Viewers indexed by
    * sensor_label */
   std::map<std::string, mrpt::pimpl<SensorViewerImpl>> sensor_preview_gui_;
-
-  /** Optional corrections of LiDAR point clouds, by sensor label or topic */
-  mutable LidarBeamCorrection lidar_beam_correction_;
 
   bool force_load_lazy_load_         = false;
   bool quit_mola_app_on_dataset_end_ = false;
