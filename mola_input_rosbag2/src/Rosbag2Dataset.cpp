@@ -1751,6 +1751,8 @@ Rosbag2Dataset::SF::Ptr Rosbag2Dataset::to_mrpt(const rosbag2_storage::Serialize
 
       for (const auto& o : obs)
       {  // insert observation:
+        // Here, so every way of reading the dataset gets corrected clouds:
+        applyLidarBeamCorrection(o, topic);
         rets->insert(o);
       }
     }
