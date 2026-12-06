@@ -204,7 +204,9 @@ The source is ``yaml``, ``file <path>`` or ``environment, file <path>``.
    corrected by ``mola_input_rosbag2`` and ``mola_input_rosbag1``. Other
    dataset modules only correct the observations they publish during
    playback. Do not apply the correction to recordings that already hold
-   corrected points.
+   corrected points. A cloud stored in an external file is corrected in
+   memory only: if a consumer unloads it and loads it again, it gets the
+   points as stored.
 
 .. index::
    single: supported sensors
