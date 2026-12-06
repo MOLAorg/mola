@@ -18,16 +18,24 @@
  */
 
 #include <mola_kernel/GuiWidgetDescription.h>
+#include <mola_kernel/interfaces/FilterBase.h>
 #include <mola_kernel/interfaces/RawDataSourceBase.h>
 #include <mola_kernel/interfaces/VizInterface.h>
+#include <mola_kernel/utils/LidarBeamCorrection.h>
 #include <mola_yaml/yaml_helpers.h>
 #include <mrpt/containers/yaml.h>
+#include <mrpt/core/get_env.h>
 #include <mrpt/obs/CObservation2DRangeScan.h>
 #include <mrpt/obs/CObservationVelodyneScan.h>
 #include <mrpt/serialization/CArchive.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -46,10 +54,54 @@ struct RawDataSourceBase::SensorViewerImpl
   bool gui_created = false;
 };
 
+namespace
+{
+/** The optional LiDAR beam corrections of each data source. They are kept
+ * here, and not in a data member, so the layout of the class does not change.
+ */
+struct BeamCorrections
+{
+  std::mutex                                                               mtx;
+  std::map<const RawDataSourceBase*, std::shared_ptr<LidarBeamCorrection>> bySource;
+
+  /** Size of `bySource`, to skip the lock while no source has corrections. */
+  std::atomic<std::size_t> count{0};
+};
+
+BeamCorrections& beamCorrections()
+{
+  // Never destroyed: data sources may be destroyed at any point of the
+  // program exit.
+  static BeamCorrections& instance = *new BeamCorrections();
+  return instance;
+}
+
+/** Sets (or removes, if null) the corrections of one data source. */
+void setBeamCorrections(
+    const RawDataSourceBase* source, const std::shared_ptr<LidarBeamCorrection>& corrections)
+{
+  auto&                             all = beamCorrections();
+  const std::lock_guard<std::mutex> lck(all.mtx);
+  if (corrections)
+  {
+    all.bySource[source] = corrections;
+  }
+  else
+  {
+    all.bySource.erase(source);
+  }
+  all.count = all.bySource.size();
+}
+}  // namespace
+
 RawDataSourceBase::RawDataSourceBase() = default;
 
 RawDataSourceBase::~RawDataSourceBase()
 {
+  if (beamCorrections().count != 0)
+  {
+    setBeamCorrections(this, {});
+  }
   if (gui_updater_threadpool_.pendingTasks() > 0)
   {
     MRPT_LOG_INFO_STREAM(
@@ -118,6 +170,69 @@ void RawDataSourceBase::initialize(const Yaml& cfg)
   YAML_LOAD_MEMBER_OPT(force_load_lazy_load, bool);
   YAML_LOAD_MEMBER_OPT(quit_mola_app_on_dataset_end, bool);
 
+  // Optional LiDAR beam correction. If any of its two parameters is present,
+  // even if empty, it takes precedence over the environment variable, which
+  // allows enabling it in applications that build this configuration
+  // internally.
+  {
+    // Always start from no corrections, whatever is left from a former
+    // initialization:
+    setBeamCorrections(this, {});
+
+    const bool hasInline = cfg.has("lidar_beam_correction");
+    const bool hasFile   = cfg.has("lidar_beam_correction_file");
+    ASSERTMSG_(
+        !hasInline || !hasFile,
+        "Only one of 'lidar_beam_correction' and 'lidar_beam_correction_file' can be given");
+
+    // Filters forward data that its source already corrected:
+    const bool isFilter = dynamic_cast<const FilterBase*>(this) != nullptr;
+    ASSERTMSG_(
+        !isFilter || (!hasInline && !hasFile),
+        "'lidar_beam_correction' and 'lidar_beam_correction_file' are not parameters of filters: "
+        "define them in the data source instead");
+
+    std::shared_ptr<LidarBeamCorrection> corrections;
+    if (hasInline)
+    {
+      // A null value: no correction, not even from the environment.
+      const auto inlineMap = cfg["lidar_beam_correction"];
+      if (!inlineMap.isNullNode())
+      {
+        corrections = std::make_shared<LidarBeamCorrection>();
+        corrections->loadFromYaml(inlineMap, "yaml");
+      }
+    }
+    else if (!isFilter)
+    {
+      std::string file;
+      std::string source = "file ";
+      if (hasFile)
+      {
+        // An empty path: no correction, not even from the environment.
+        const auto path = cfg["lidar_beam_correction_file"];
+        if (!path.isNullNode())
+        {
+          file = path.as<std::string>();
+        }
+      }
+      else
+      {
+        file   = mrpt::get_env<std::string>("MOLA_BEAM_CORRECTION_YAML");
+        source = "environment, file ";
+      }
+      if (!file.empty())
+      {
+        corrections = std::make_shared<LidarBeamCorrection>();
+        corrections->loadFromYaml(mrpt::containers::yaml::FromFile(file), source + file);
+      }
+    }
+    if (corrections)
+    {
+      setBeamCorrections(this, corrections);
+    }
+  }
+
   // children params:
   this->initialize_rds(cfg);
 
@@ -129,6 +244,10 @@ void RawDataSourceBase::sendObservationsToFrontEnds(const mrpt::obs::CObservatio
   MRPT_TRY_START
 
   ASSERT_(obs);
+
+  // Before any consumer, the rawlog export or the GUI see it:
+  applyLidarBeamCorrection(obs);
+
   // Snapshot the consumer list under the lock (it may still be growing if
   // another module is initializing concurrently), then dispatch without holding
   // the lock so onNewObservation() is not serialized.
@@ -314,6 +433,32 @@ void RawDataSourceBase::attachToDataConsumer(RawDataConsumer& rdc)
   // consumers attaching to the same data source would otherwise race on rdc_.
   std::lock_guard<std::mutex> lck(rdc_mtx_);
   rdc_.push_back(&rdc);  // rdc.getAsPtr();
+}
+
+void RawDataSourceBase::applyLidarBeamCorrection(
+    const CObservation::Ptr& obs, const std::string& topic) const
+{
+  auto& all = beamCorrections();
+  if (all.count == 0)
+  {
+    return;  // the usual case: no data source has corrections
+  }
+  std::shared_ptr<LidarBeamCorrection> corrections;
+  {
+    const std::lock_guard<std::mutex> lck(all.mtx);
+    if (const auto it = all.bySource.find(this); it != all.bySource.end())
+    {
+      corrections = it->second;
+    }
+  }
+  if (!corrections)
+  {
+    return;
+  }
+  if (const auto summary = corrections->apply(obs, topic); summary)
+  {
+    MRPT_LOG_INFO_STREAM(*summary);
+  }
 }
 
 void RawDataSourceBase::prepareObservationBeforeFrontEnds(const CObservation::Ptr& obs) const

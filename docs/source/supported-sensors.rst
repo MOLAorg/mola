@@ -135,5 +135,90 @@ Point the generic launcher at your recording and name the topics:
 See :ref:`the rosbag2 launcher <mola_lo_gui_rosbag2>` for the full list of
 options, including what to do when your bag has no ``/tf``.
 
+|
+
+.. _lidar_beam_correction:
+
+4. LiDAR beam elevation correction at the data source
+-------------------------------------------------------
+
+Any MOLA data source can correct the elevation angle of the beams of a
+spinning LiDAR while its point clouds are read, so every consumer (odometry
+modules, the GUI, an exported rawlog) gets corrected points, with no need for a
+corrected copy of the recording. It is **off by default**.
+
+Corrections are defined per sensor, in the common parameters of the data
+source module:
+
+.. code-block:: yaml
+
+    modules:
+      - type: mola::Rosbag2Dataset
+        name: dataset_input
+        lidar_beam_correction:
+          /lidar/points:            # sensor label or, in rosbag sources, topic
+            d_elevation_deg: 0.1    # one value for all points, or
+            # d_elevation_deg: {0: 0.05, 1: -0.03, 5: 0.02}   # a table per ring
+            # beam_origin_m: 0.015  # optional
+        # or: lidar_beam_correction_file: /path/to/corrections.yaml
+        params:
+          # ...
+
+- ``d_elevation_deg`` is what must be added to the reported elevation (true
+  minus reported), in degrees: a positive value raises far points. Each value
+  must be within (-90, 90) degrees. The range of a point does not change, and
+  neither does its azimuth as long as the corrected elevation stays within
+  ±90 degrees. With a table per ring, the points of rings without a row are
+  left untouched, and the cloud needs a per-point ``ring`` field.
+- ``beam_origin_m``: radius of the circle on which the beam origins lie, for
+  sensors whose beams do not start at the sensor origin. Default: 0.
+- ``lidar_beam_correction_file`` names a YAML file with such a map of sensors.
+  It is the configuration format of
+  `lidar_bag_correction <https://github.com/MOLAorg/lidar_bag_correction>`_,
+  which writes corrected copies of bags instead: both give the same points.
+- If neither parameter is present, the environment variable
+  ``MOLA_BEAM_CORRECTION_YAML`` is used as ``lidar_beam_correction_file``
+  (unset or empty: no correction). This is the way to enable the correction in
+  programs that build the data source configuration internally, such as
+  ``mola-lidar-odometry-cli``.
+- If any of the two parameters is present, the environment variable is not
+  used, whatever the value of the parameter: an empty path in
+  ``lidar_beam_correction_file``, or a null value or an empty map in
+  ``lidar_beam_correction``, means no correction, which lets a configuration
+  switch off the environment variable. Giving both parameters is an error.
+- Only data sources apply the correction. Filter modules
+  (``mola::FilterBase``) never do, since what they receive was already
+  corrected by its data source: they ignore the environment variable, and
+  giving them any of the two parameters is an error.
+
+Points are corrected in the frame of the sensor, before any consumer sees
+them, and each cloud is corrected only once. Null points (0,0,0), points with
+non-finite coordinates and points closer than 1 cm to their beam origin are
+never modified, nor is any other point field. Only point cloud observations
+(``mrpt::obs::CObservationPointCloud``) are supported: naming a sensor that
+provides another type of observation is an error, and so is an unknown
+parameter. A sensor that is not named is not modified.
+
+For each corrected sensor, one line is logged (level INFO) with its first
+corrected cloud, and nothing is logged when there is no correction:
+
+.. code-block:: text
+
+    lidar_beam_correction: sensor='/lidar/points' sensorLabel='lidar' d_elevation_deg=0.1 beam_origin_m=0 (source: yaml)
+
+The source is ``yaml``, ``file <path>`` or ``environment, file <path>``.
+
+.. note::
+
+   Clouds read with the random access API of datasets
+   (``mola::OfflineDatasetSource``, used by ``mola-lidar-odometry-cli``) are
+   corrected by ``mola_input_rosbag2``, and by ``mola_input_rosbag1`` in the
+   versions that call ``applyLidarBeamCorrection()`` on the observations they
+   create. Other dataset modules only correct the observations they publish
+   during playback. Do not apply the correction to recordings that already hold
+   corrected points. A cloud stored in an external file is corrected in
+   memory only: if a consumer unloads it and loads it again, it gets the
+   points as stored.
+
 .. index::
    single: supported sensors

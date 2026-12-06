@@ -98,6 +98,18 @@ Location: `mola_kernel/include/mola_kernel/interfaces/`
 All plugin modules derive from these virtual base classes:
 - `ExecutableBase` — base for all executable modules
 - `RawDataSourceBase` — sensor/dataset data sources
+  - Its common parameters include an opt-in, per-sensor LiDAR beam elevation
+    correction (`lidar_beam_correction`, `lidar_beam_correction_file`, or the
+    env var `MOLA_BEAM_CORRECTION_YAML`; math in `utils/LidarBeamCorrection.h`),
+    applied once per cloud in `sendObservationsToFrontEnds()`, by data sources
+    only: never by a `FilterBase`, where the parameters are an error. The corrections
+    of each instance are kept in a side table in `RawDataSourceBase.cpp`, not
+    in a data member, so the class layout does not change. Modules with
+    random access (`OfflineDatasetSource`) must also call
+    `applyLidarBeamCorrection(obs, topic)` on each observation they create
+    (done in `mola_input_rosbag2`). Feature macro:
+    `MOLA_KERNEL_RDS_HAS_LIDAR_BEAM_CORRECTION`. User docs:
+    `docs/source/supported-sensors.rst`.
 - `FrontEndBase` — LiDAR/visual frontend algorithms
 - `FilterBase` — generic filters
 - `NavStateFilter` — navigation state estimators
