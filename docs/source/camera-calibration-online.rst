@@ -1,9 +1,9 @@
-:og:description: Calibrate a camera online from a phone video, a folder of images or a ROS 2 bag. Checkerboard, ChArUco, circle grids, AprilGrid, or no pattern at all. Pinhole and fisheye lenses. Results as ROS camera_info, OpenCV and MRPT YAML files.
+:og:description: Calibrate a camera online from a phone video, a folder of images or a ROS 2 bag, or both cameras of a stereo pair and the pose between them. Checkerboard, ChArUco, circle grids, AprilGrid, or no pattern at all. Pinhole and fisheye lenses. Results as ROS camera_info, OpenCV and MRPT YAML files.
 :og:image: _static/social/camera-calibration-online.png
 :og:image:alt: Camera calibration online, from a video, with MOLA cloud
 
 .. meta::
-   :description: Calibrate a camera online from a video, a folder of images or a ROS 2 bag. Checkerboard, ChArUco, circle grid, AprilGrid or no pattern. Pinhole and fisheye lenses.
+   :description: Calibrate a camera online from a video, a folder of images or a ROS 2 bag, or a stereo pair with its baseline. Checkerboard, ChArUco, circle grid, AprilGrid or no pattern. Pinhole and fisheye lenses.
 
 .. _camera-calibration-online:
 
@@ -18,10 +18,12 @@ Camera calibration online, from a video
        <p class="mc-eyebrow">MOLA cloud &middot; online tool</p>
        <p class="mc-lead">Record a short video of a calibration pattern with the camera you want to
          calibrate, upload it, and download the camera's intrinsic parameters: focal length,
-         principal point and lens distortion. There is nothing to install.</p>
+         principal point and lens distortion. A stereo camera is calibrated the same way: both
+         cameras, and the pose of one relative to the other. There is nothing to install.</p>
        <p class="mc-actions">
          <a class="mola-btn mola-btn-primary" href="https://app.mola-slam.org">Calibrate a camera online</a>
          <a class="mola-btn mc-btn-outline" href="#supported-calibration-patterns">See the patterns</a>
+         <a class="mola-btn mc-btn-outline" href="#stereo-camera-calibration">Stereo pairs</a>
        </p>
        <p class="mc-note">Sign in with GitHub or an email address.</p>
      </div>
@@ -34,6 +36,7 @@ Camera calibration online, from a video
      <li><strong>Input</strong>Video (MP4, MOV, MKV, WebM), a ZIP of images, or a ROS 2 bag</li>
      <li><strong>Patterns</strong>Checkerboard, ChArUco, circle grids, AprilGrid, or none</li>
      <li><strong>Lenses</strong>Pinhole with radial-tangential distortion, and fisheye</li>
+     <li><strong>Stereo</strong>Both cameras of a synchronized pair, the baseline, and the rectification for <code>stereo_image_proc</code></li>
      <li><strong>Output</strong>ROS <code>camera_info</code>, OpenCV and MRPT YAML files</li>
    </ul>
 
@@ -142,6 +145,111 @@ frustum per view and the points in their real colors, so you can see what the ca
 based on.
 
 
+.. _stereo-camera-calibration:
+
+Stereo camera calibration
+===========================
+
+The same job calibrates both cameras of a **stereo pair** and the **pose of the right camera
+relative to the left one**: the baseline, and the small rotation between the two. It needs a
+ROS 2 bag with the image topics of both cameras.
+
+.. raw:: html
+
+   <figure class="mc-figure">
+     <img src="_static/cloud/stereo-rectified.jpg" alt="A stereo pair after rectification, with horizontal lines through both images" width="1200" height="450" loading="lazy">
+     <figcaption>A frame pair from the results page, rectified with the calibration: every point
+       of the scene lies on the same row in both images, as stereo matching needs.</figcaption>
+   </figure>
+
+**Choosing the topics.** In the job form, with a calibration pattern, pick the left camera's
+topic as the camera image topic, then the right camera's topic under *Stereo pair: right camera*. Left and right are meant as in
+ROS ``stereo_image_proc``: seen from behind the cameras, the right one is to the right. If the
+topics look swapped, the result page says so.
+
+**Recording.**
+
+- The two cameras must be **synchronized**. Frames are paired by their header stamps, which
+  must agree within 5 ms: stereo cameras and cameras triggered together do that, two
+  free-running webcams generally do not.
+- Show the pattern **where both cameras see it at once**, near and far, tilted in every
+  direction, and also near the edges of each image. With an AprilGrid or a ChArUco board,
+  partial views count: only the tags or corners that both cameras see are paired.
+- **Enter the real size of the pattern.** Unlike the intrinsics, the baseline comes out in the
+  units of the pattern: a print scaled by 2 % gives a baseline 2 % off.
+- Nothing may move between the two cameras while recording.
+
+**How it is solved.** Each camera is calibrated on its own, from all the frames where it sees
+the pattern, exactly as a single camera. Then the pose between the cameras is fitted, with the
+intrinsics held, to the frames where both cameras see the same part of the pattern: a robust
+least-squares fit of both cameras' reprojection errors, together with the pattern's pose in each
+frame pair.
+
+**What you get.**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - File
+     - What it is for
+   * - ``left_camera_info.yaml``, ``right_camera_info.yaml``
+     - ROS ``camera_info`` of each camera, with the rectification and projection matrices that
+       ``stereo_image_proc`` uses to rectify the pair and compute disparities.
+   * - ``stereo_extrinsics.yaml``
+     - The right camera's position and orientation in the left camera's frame (translation,
+       quaternion, rotation vector), the baseline, the same as OpenCV's ``R`` and ``T``, and a
+       ready ``static_transform_publisher`` command for ``/tf_static``.
+   * - ``opencv_stereo_calibration.yaml``
+     - ``K1``, ``D1``, ``K2``, ``D2``, ``R``, ``T`` and the rectification ``R1``, ``R2``, ``P1``,
+       ``P2``, ``Q`` for OpenCV.
+   * - ``left_mrpt_camera.yaml``, ``right_mrpt_camera.yaml``
+     - Each camera's intrinsics for MRPT and MOLA.
+   * - Report
+     - Both cameras' intrinsics and reprojection errors, the baseline and rotation, how far
+       apart the same points land in the two rectified images, a rectified frame pair with
+       epipolar lines, and both cameras' coverage plots.
+
+**Accuracy on a real stereo camera.** We calibrated the Bumblebee2 stereo camera of a Clearpath Husky robot
+(1024 × 768, global shutter, wide-angle lenses, fisheye model) from a 3.8-minute recording of a
+small Kalibr AprilGrid (6 × 6 tags of 34 mm, seen 0.45 to 2 m away, so tags were only 20 to 30
+pixels wide), and compared the result with an independent calibration of the same recording made
+with Kalibr and a separate solve over 497 frame pairs:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Quantity
+     - MOLA cloud (default settings)
+     - Reference
+   * - Baseline
+     - 119.83 mm
+     - 119.86 mm (± 0.53 mm)
+   * - Rotation between the cameras
+     - 0.58°, 0.16° from the reference
+     - 0.53° (± 0.3° about the baseline)
+   * - Left camera fx, fy, cx, cy [px]
+     - 556.7, 557.4, 529.5, 377.4
+     - 553.4 ± 5.3, 554.9 ± 6.9, 531.5 ± 2.3, 377.1 ± 4.4
+   * - Right camera fx, fy, cx, cy [px]
+     - 555.4, 557.2, 536.8, 410.4
+     - 553.4 ± 6.9, 556.1 ± 8.0, 539.7 ± 3.6, 409.0 ± 1.9
+   * - RMS reprojection error, both cameras
+     - 0.37 px
+     - 0.34 px
+   * - Frame pairs with the board in both cameras
+     - 585 of 674 read (60 used)
+     - 497
+   * - Run time
+     - About a minute
+     -
+
+The baseline agrees within 0.1 mm and every intrinsic parameter within one standard deviation
+of the reference, whose ± is how much its own result moves when one of the three parts of the
+recording is left out: with a board this small, focal lengths are only known to about 1 %. Using
+150 or 300 frames instead of the default 60 gives the same baseline within 0.02 mm.
+
 How accurate is it?
 =====================
 
@@ -211,6 +319,11 @@ Can I calibrate a fisheye or wide-angle lens?
 Can I use a ROS bag instead of a video?
   Yes, a ROS 2 bag (``.mcap``, or a zipped ``.db3`` folder) with an image topic. ROS 1 bags are
   not supported yet for this job.
+
+Can I calibrate a stereo camera?
+  Yes, from a ROS 2 bag with both image topics: choose the right camera's topic as the second
+  camera of a stereo pair. See :ref:`stereo-camera-calibration`. The job costs the same as a
+  single camera.
 
 Where is my data processed?
   On our server in Spain (EU). Each job runs in an isolated container with no network access.
