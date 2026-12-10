@@ -52,6 +52,7 @@ TITLE_OVERRIDES = {
     "rosbag2": "ROS 2 bags",
     "ouster": "Ouster sensors (live)",
     "fomo": "FoMo",
+    "mcd": "MCD (Multi-Campus Dataset)",
     "ntu-viral": "NTU-VIRAL",
     "odyssey": "Odyssey",
     "vbr": "VBR",
