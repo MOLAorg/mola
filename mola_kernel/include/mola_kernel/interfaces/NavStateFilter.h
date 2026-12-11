@@ -35,8 +35,6 @@
 #include <set>
 #include <string>
 
-#pragma once
-
 namespace mola
 {
 /** The state returned by NavStateFilter
