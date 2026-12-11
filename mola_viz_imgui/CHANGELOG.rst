@@ -2,8 +2,8 @@
 Changelog for package mola_viz_imgui
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.8.0 (2026-12-11)
+------------------
 * Remove MRPT compatibility gates: MRPT >= 3.6.0 is shipped by every active distro (`#315 <https://github.com/MOLAorg/mola/issues/315>`_)
 * Contributors: Jose Luis Blanco-Claraco
 

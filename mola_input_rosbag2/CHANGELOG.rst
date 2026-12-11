@@ -3,8 +3,8 @@ Changelog for package mola_input_rosbag2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-Forthcoming
------------
+3.8.0 (2026-12-11)
+------------------
 * Apply the LiDAR beam correction to all observations read (`#314 <https://github.com/MOLAorg/mola/issues/314>`_)
 * Contributors: Jose Luis Blanco-Claraco
 

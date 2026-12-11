@@ -2,8 +2,8 @@
 Changelog for package mola_kernel
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.8.0 (2026-12-11)
+------------------
 * Opt-in LiDAR beam elevation correction (`lidar_beam_correction`) applied by all data sources (`#314 <https://github.com/MOLAorg/mola/issues/314>`_)
 * Cap the default number of TBB threads to 4 (`#309 <https://github.com/MOLAorg/mola/issues/309>`_)
 * Remove MRPT compatibility gates: MRPT >= 3.6.0 is shipped by every active distro (`#315 <https://github.com/MOLAorg/mola/issues/315>`_)
