@@ -55,3 +55,10 @@ mola_add_test(
   LINK_LIBRARIES
     mola::mola_kernel
 )
+
+mola_add_test(
+  TARGET  test-offline-replay
+  SOURCES test_offline_replay.cpp
+  LINK_LIBRARIES
+    mola::mola_kernel
+)

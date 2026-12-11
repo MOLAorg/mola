@@ -38,6 +38,7 @@ set(LIB_SRCS
   src/interfaces/VizInterface.cpp
   src/LogHub.cpp
   src/utils/LidarBeamCorrection.cpp
+  src/utils/OfflineReplay.cpp
   src/utils/parallelism.cpp
   src/utils/simplemap_attach_observations.cpp
   src/utils/Synchronizer.cpp
@@ -51,6 +52,7 @@ set(LIB_PUBLIC_HDRS
   include/mola_kernel/Georeferencing.h
   include/mola_kernel/GuiWidgetDescription.h
   include/mola_kernel/id.h
+  include/mola_kernel/interfaces/BusyStatusProvider.h
   include/mola_kernel/interfaces/Dataset_UI.h
   include/mola_kernel/interfaces/DiagnosticsProvider.h
   include/mola_kernel/interfaces/ExecutableBase.h
@@ -74,6 +76,7 @@ set(LIB_PUBLIC_HDRS
   include/mola_kernel/MinimalModuleContainer.h
   include/mola_kernel/pretty_print_exception.h
   include/mola_kernel/utils/LidarBeamCorrection.h
+  include/mola_kernel/utils/OfflineReplay.h
   include/mola_kernel/utils/parallelism.h
   include/mola_kernel/utils/RegexCache.h
   include/mola_kernel/utils/Synchronizer.h
