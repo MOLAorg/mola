@@ -16,7 +16,7 @@
 
   <depend>mola_common</depend>
 
-  <depend>mrpt_maps</depend>
+  <depend version_gte="3.6.0">mrpt_maps</depend> <!-- insertAnotherMap() rotates direction fields; asPointsMapView() -->
   <depend>mrpt_viz</depend>
   <build_depend>eigen</build_depend>
   <depend>cli11</depend>

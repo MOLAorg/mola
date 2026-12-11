@@ -18,7 +18,6 @@
  */
 
 #include <mola_metric_maps/KeyframePointCloudMap.h>
-#include <mp2p_icp/pointcloud_field_utils.h>
 #include <mrpt/config/CConfigFileBase.h>  // MRPT_LOAD_CONFIG_VAR
 #include <mrpt/core/get_env.h>
 #include <mrpt/img/TColor.h>
@@ -32,7 +31,6 @@
 #include <mrpt/serialization/optional_serialization.h>
 #include <mrpt/serialization/stl_serialization.h>
 #include <mrpt/system/string_utils.h>  // unitsFormat()
-#include <mrpt/version.h>  // For MRPT_VERSION
 #include <mrpt/viz/CEllipsoid3D.h>
 #include <mrpt/viz/CPointCloudColoured.h>
 #include <mrpt/viz/Scene.h>
@@ -79,12 +77,8 @@ mrpt::maps::CPointsMap::Ptr cloudInRobotFrame(const mrpt::obs::CObservationPoint
   auto out = std::dynamic_pointer_cast<mrpt::maps::CPointsMap>(
       obs.pointcloud->GetRuntimeClass()->createObject());
   ASSERT_(out);
+  // insertAnotherMap() also rotates view_{x,y,z}:
   out->insertAnotherMap(obs.pointcloud.get(), obs.sensorPose);
-
-  // Before MRPT 3.6.0, insertAnotherMap() copies view_{x,y,z} verbatim:
-#if MRPT_VERSION < 0x030600
-  mp2p_icp::rotateViewDirectionFields(*out, obs.sensorPose);
-#endif
   return out;
 }
 }  // namespace
@@ -1919,15 +1913,8 @@ mrpt::maps::CPointsMap::Ptr buildSuperKeyframeCloud(
   localCloud->insertAnotherMap(
       mergedGlobal.get(), anchorInv, false /*filterOutPointsAtZero*/,
       false /*autoRegisterAllSourceFields*/);
-  // Before MRPT 3.6.0, insertAnotherMap copies the (still global-frame) view
-  // vectors verbatim: rotate them into the anchor-local frame to satisfy the
-  // KF contract. Newer versions rotate them already.
-#if MRPT_VERSION < 0x030600
-  if (hasView)
-  {
-    mp2p_icp::rotateViewDirectionFields(*localCloud, anchorInv);
-  }
-#endif
+  // insertAnotherMap() also rotates the view vectors into the anchor-local
+  // frame, as the KF contract requires.
 
   return localCloud;
 }
@@ -2841,19 +2828,10 @@ void KeyframePointCloudMap::KeyFrame::updatePointsGlobal() const
   // preserve existing fields but remove their data:
   pointcloud_global_->resize(0);
 
-  // XYZ coordinates are rotated+translated; custom fields are copied verbatim.
-  // This automatically registers all source fields
+  // XYZ coordinates are rotated+translated, view_{x,y,z} directions rotated,
+  // other custom fields copied verbatim. This automatically registers all
+  // source fields.
   pointcloud_global_->insertAnotherMap(pointcloud_.get(), pose());
-
-  // Before MRPT 3.6.0, insertAnotherMap() does not know that view_{x,y,z} are
-  // direction vectors, so it copies local-frame values as-is: rotate them to
-  // the global frame now. Newer versions rotate them already.
-#if MRPT_VERSION < 0x030600
-  if (has_view)
-  {
-    mp2p_icp::rotateViewDirectionFields(*pointcloud_global_, pose_);
-  }
-#endif
 }
 
 void KeyframePointCloudMap::KeyFrame::computeCovariancesAndDensity() const

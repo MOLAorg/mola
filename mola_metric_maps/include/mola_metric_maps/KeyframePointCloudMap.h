@@ -263,13 +263,11 @@ class KeyframePointCloudMap : public mrpt::maps::CMetricMap,
   /// Not efficient at all. Only for MOLA->ROS2 bridge.
   const mrpt::maps::CSimplePointsMap* getAsSimplePointsMap() const;
 
-#if defined(MRPT_HAS_METRIC_MAP_POINTS_VIEW)
   /// Makes the contents above reachable via mrpt::maps::asPointsMap().
   [[nodiscard]] const mrpt::maps::CPointsMap* asPointsMapView() const override
   {
     return getAsSimplePointsMap();
   }
-#endif
 
   /** @} */
 
@@ -515,13 +513,11 @@ class KeyframePointCloudMap : public mrpt::maps::CMetricMap,
      *  Contract: the "view_x/y/z" fields stored in a keyframe's point cloud
      *  (`KeyFrame::pointcloud_`) MUST be expressed in the *local KF frame*,
      *  not in the global/map frame. `KeyFrame::updatePointsGlobal()` rotates
-     *  them to the global frame (`insertAnotherMap()` does since MRPT 3.6.0;
-     *  before it, `mp2p_icp::rotateViewDirectionFields()`, see
-     *  `mp2p_icp/pointcloud_field_utils.h`). Any code that inserts
-     *  points carrying these fields into a keyframe (e.g.
+     *  them to the global frame (`insertAnotherMap()` does it). Any code that
+     *  inserts points carrying these fields into a keyframe (e.g.
      *  `mp2p_icp_filters::FilterMerge`) must rotate the fields alongside the
-     *  point coordinates exactly once: `insertAnotherMap()` already does it
-     *  since MRPT 3.6.0, older versions need that helper. Rotating them twice,
+     *  point coordinates exactly once: `insertAnotherMap()` already does
+     *  it. Rotating them twice,
      *  or not at all, makes this filter silently compare vectors expressed in
      *  inconsistent frames.
      *

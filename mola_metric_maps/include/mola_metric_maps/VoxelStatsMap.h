@@ -242,12 +242,10 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /// Means of the active cells, for visualization and for the ROS bridge.
   const mrpt::maps::CSimplePointsMap* getAsSimplePointsMap() const;
 
-#if defined(MRPT_HAS_METRIC_MAP_POINTS_VIEW)
   [[nodiscard]] const mrpt::maps::CPointsMap* asPointsMapView() const override
   {
     return getAsSimplePointsMap();
   }
-#endif
 
   /** @} */
 
