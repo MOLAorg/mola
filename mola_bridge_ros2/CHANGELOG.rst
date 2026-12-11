@@ -3,6 +3,9 @@ Changelog for package mola_bridge_ros2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+
 3.7.0 (2026-12-01)
 ------------------
 * New msg_type RGBD to subscribe to RGB-D cameras (color and depth topics, raw or compressed); needs a mrpt_libros_bridge release newer than 4.2.0 (`#303 <https://github.com/MOLAorg/mola/issues/303>`_)

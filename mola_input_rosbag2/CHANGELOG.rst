@@ -3,6 +3,11 @@ Changelog for package mola_input_rosbag2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+* Apply the LiDAR beam correction to all observations read (`#314 <https://github.com/MOLAorg/mola/issues/314>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.7.0 (2026-12-01)
 ------------------
 * RGB-D cameras through the mrpt_libros_bridge assembler: compressed topics (compressedDepth, JPEG/PNG intensity), 16-bit infrared scaling, intensity_channel; default max_time_offset is now 10 ms (`#303 <https://github.com/MOLAorg/mola/issues/303>`_)

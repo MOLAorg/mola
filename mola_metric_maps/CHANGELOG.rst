@@ -2,6 +2,13 @@
 Changelog for package mola_metric_maps
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* New VoxelStatsMap, a voxel map of surface statistics; mola_metric_maps now requires mp2p_icp >= 3.4.0 (`#311 <https://github.com/MOLAorg/mola/issues/311>`_)
+* SparseVoxelPointCloud: validate voxel contents when loading, and reset the grid cache when clearing the map (`#313 <https://github.com/MOLAorg/mola/issues/313>`_)
+* Remove MRPT compatibility gates: MRPT >= 3.6.0 is shipped by every active distro (`#315 <https://github.com/MOLAorg/mola/issues/315>`_)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.7.0 (2026-12-01)
 ------------------
 * KeyframePointCloudMap: a baked KD-tree index written by another nanoflann version no longer prevents loading the map; it is rebuilt on the first query (`#304 <https://github.com/MOLAorg/mola/issues/304>`_)
