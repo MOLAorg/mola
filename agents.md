@@ -116,6 +116,13 @@ All plugin modules derive from these virtual base classes:
 - `LocalizationSourceBase` — localization systems
 - `MapSourceBase` / `MapServer` — map sources/servers
 - `RawDataConsumer` — sink for observations produced by a `RawDataSourceBase`
+- `BusyStatusProvider`: optional mix-in (found with `dynamic_cast`) for modules
+  that process their input asynchronously: `isBusy()` (accepted input it can
+  finish without more input; input held back waiting for other input, e.g. a
+  scan waiting for IMU, does not count) and `onEndOfInput()` (process what is
+  held back). Its header documents the contract for consumers replayed offline:
+  never block in `onNewObservation()` waiting for future input, no wall-clock
+  decisions. Docs: `mola_architecture.rst` (offline replay section).
 - `DiagnosticsProvider` — structured REP-107 diagnostics (`DiagnosticLevel`,
   `DiagnosticStatusMsg`). Any module implementing it has its messages collected
   and republished by `BridgeROS2` on `/diagnostics` (topic prefix
@@ -230,6 +237,16 @@ All plugin modules derive from these virtual base classes:
 Other key types:
 - `GuiWidgetDescription` — descriptor for GUI widget creation (backend-agnostic)
 - `MinimalModuleContainer` — module loading and lifecycle
+- `OfflineReplay` (`utils/OfflineReplay.h`): the offline replay driver of the
+  batch CLIs (LO, VisualSlam, DLIO, EllipseLIO, KISS, CT-LIO): ordered,
+  lossless, deterministic. Per entry: `on_entry` hook, delivery consumer by
+  consumer in registration order (each with an optional selector, e.g.
+  `select_first_of_classes()`), wait until every `BusyStatusProvider` (consumers
+  and `add_busy_provider()`) is idle, `after_step` hook (false ends the input).
+  Read-ahead thread (`load()` included) is the only one touching the sources;
+  several sources are merged by stamp. At the end, `on_end_of_input` (default:
+  `onEndOfInput()` + wait, per provider in order). Optional pacing
+  (`max_speed`), pause, `request_stop()`. Tests: `tests/test_offline_replay.cpp`.
 
 ### `mola_yaml` — YAML Parser
 Features: variable substitution (`$var`), file includes (`@include`), deep-merge
@@ -728,6 +745,7 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME` | `interfaces/NavStateFilter.h` | `transform_frame()` |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `interfaces/NavStateFilter.h` | `fuse_pose_deferred()`: a pose whose covariance is a future |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
+| `MOLA_KERNEL_HAS_BUSY_STATUS_PROVIDER` | `interfaces/BusyStatusProvider.h` | `BusyStatusProvider` and `utils/OfflineReplay.h` |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT` | `interfaces/SharedKeyframeMap.h` | `keyframe_map_snapshot()`: read access to the keyframes of a central map and their current poses (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA` | `interfaces/SharedKeyframeMap.h` | `set_keyframe_metadata()`: per-keyframe metadata entries the central map saves with its keyframes (optional: default returns false) |
 | `MOLA_METRIC_MAPS_HAS_INCREMENTAL_POINT_CLOUD` | CMake (PUBLIC) | `IncrementalPointCloud` is functional (always defined now) |
