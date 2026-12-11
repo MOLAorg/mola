@@ -666,7 +666,7 @@ void VoxelStatsMap::insertPointsAsScan(
   }
 #endif
 
-  scans_inserted_++;
+  scans_inserted_ = saturatingAdd(scans_inserted_, 1);
 
   if (auto* dbg = insertionStream(); dbg)
   {
@@ -859,9 +859,10 @@ void VoxelStatsMap::merge_with(
       src->voxel_size_ == voxel_size_,
       "VoxelStatsMap::merge_with(): both maps must have the same voxel size");
 
-  // The changed cells are built aside, models included, so a failure leaves
-  // this map as it was. Source cells meeting each other saw the same scans of
-  // the source map; meeting a cell of this map, they saw different ones:
+  // The changed cells are built aside, models included, so a rejected merge
+  // leaves this map as it was. Source cells meeting each other saw the same
+  // scans of the source map; meeting a cell of this map, they saw different
+  // ones:
   cells_map_t moved =
       movedCells(src->cells_, otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()));
   for (auto it = moved.begin(); it != moved.end(); ++it)
@@ -876,13 +877,14 @@ void VoxelStatsMap::merge_with(
   }
   updateDirtyModels(moved);
 
-  cells_.reserve(cells_.size() + moved.size());
+  // The commit. Only running out of memory can interrupt it (the table may
+  // grow), which leaves part of the merge in.
+  invalidateCaches();
   for (const auto& [idx, c] : moved)
   {
     cells_.insert_or_assign(idx, c);
   }
   scans_inserted_ = saturatingAdd(scans_inserted_, src->scans_inserted_);
-  invalidateCaches();
 }
 
 // =====================================

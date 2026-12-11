@@ -244,7 +244,8 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
    *  first by `otherRelativePose` if given (as transform_map_left_multiply()
    *  does). Both maps saw different scans, so the scan counts of merged cells,
    *  and of the maps, add up. Throws, leaving this map unchanged, if a moved
-   *  cell would be out of the indexable range (see isIndexable()). */
+   *  cell would be out of the indexable range (see isIndexable()). The cost
+   *  is proportional to the source map. */
   void merge_with(
       const mp2p_icp::MetricMapMergeCapable&     source,
       const std::optional<mrpt::poses::CPose3D>& otherRelativePose = std::nullopt) override;
