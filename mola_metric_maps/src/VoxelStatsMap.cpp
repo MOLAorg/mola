@@ -85,6 +85,13 @@ struct ScanGroup
   }
 };
 
+/// a + b, saturated at the largest uint32_t.
+uint32_t saturatingAdd(uint32_t a, uint32_t b)
+{
+  return static_cast<uint32_t>(std::min<uint64_t>(
+      std::numeric_limits<uint32_t>::max(), static_cast<uint64_t>(a) + static_cast<uint64_t>(b)));
+}
+
 Eigen::Matrix3d symFromUpper(const float* c)
 {
   Eigen::Matrix3d m;
@@ -165,12 +172,73 @@ void mergeGroup(
     c.rep[2] = g.rep[2];
   }
 
-  c.points += g.n;
+  c.points = saturatingAdd(c.points, g.n);
   if (c.scans < std::numeric_limits<uint16_t>::max())
   {
     c.scans++;
   }
   c.dirty = true;
+}
+
+void storeScatter(VoxelStatsMap::Cell& c, const Eigen::Matrix3d& S)
+{
+  c.scatter[0] = static_cast<float>(S(0, 0));
+  c.scatter[1] = static_cast<float>(S(0, 1));
+  c.scatter[2] = static_cast<float>(S(0, 2));
+  c.scatter[3] = static_cast<float>(S(1, 1));
+  c.scatter[4] = static_cast<float>(S(1, 2));
+  c.scatter[5] = static_cast<float>(S(2, 2));
+}
+
+/// Merges cell `b` into cell `a`, both relative to the same cell center: the
+/// statistics of the union of their weighted points (Chan's parallel update).
+/// `sameScans`: both were seen by (mostly) the same scans, so the scan count
+/// is the larger one instead of the sum.
+void mergeCells(VoxelStatsMap::Cell& a, const VoxelStatsMap::Cell& b, bool sameScans)
+{
+  const double          Wa = a.w_sum;
+  const double          Wb = b.w_sum;
+  const double          W  = Wa + Wb;
+  const Eigen::Vector3d ma(a.mean[0], a.mean[1], a.mean[2]);
+  const Eigen::Vector3d mb(b.mean[0], b.mean[1], b.mean[2]);
+
+  Eigen::Vector3d mean = ma;
+  Eigen::Matrix3d S    = symFromUpper(a.scatter) + symFromUpper(b.scatter);
+  if (W > 0)
+  {
+    const Eigen::Vector3d delta = mb - ma;
+    mean                        = ma + (Wb / W) * delta;
+    S += (Wa * Wb / W) * delta * delta.transpose();
+  }
+
+  for (int i = 0; i < 3; i++)
+  {
+    a.mean[i] = static_cast<float>(mean[i]);
+  }
+  storeScatter(a, S);
+  a.w_sum  = static_cast<float>(W);
+  a.w2_sum = a.w2_sum + b.w2_sum;
+
+  if (b.rep_d2 < a.rep_d2)
+  {
+    a.rep_d2 = b.rep_d2;
+    a.rep[0] = b.rep[0];
+    a.rep[1] = b.rep[1];
+    a.rep[2] = b.rep[2];
+  }
+
+  a.points                     = saturatingAdd(a.points, b.points);
+  constexpr uint32_t MAX_SCANS = std::numeric_limits<uint16_t>::max();
+  if (sameScans)
+  {
+    a.scans = std::max(a.scans, b.scans);
+  }
+  else
+  {
+    a.scans = static_cast<uint16_t>(
+        std::min<uint32_t>(MAX_SCANS, static_cast<uint32_t>(a.scans) + b.scans));
+  }
+  a.dirty = true;
 }
 
 /** Optional per-insertion diagnostics: if MOLA_VOXELSTATSMAP_FILE names a
@@ -598,7 +666,7 @@ void VoxelStatsMap::insertPointsAsScan(
   }
 #endif
 
-  scans_inserted_++;
+  scans_inserted_ = saturatingAdd(scans_inserted_, 1);
 
   if (auto* dbg = insertionStream(); dbg)
   {
@@ -672,6 +740,151 @@ bool VoxelStatsMap::internal_insertObservation(
   return false;
 
   MRPT_END
+}
+
+// =====================================
+// Frame change and merging
+// =====================================
+
+VoxelStatsMap::cells_map_t VoxelStatsMap::movedCells(
+    const cells_map_t& src, const mrpt::poses::CPose3D& pose) const
+{
+  cells_map_t out;
+  out.reserve(src.size());
+
+  const Eigen::Matrix3d R = pose.getRotationMatrix().asEigen();
+
+  // The identity keeps the voxels: rebuilding them from the stored float
+  // offsets could move a mean lying on a voxel boundary to the next voxel.
+  const bool isIdentity =
+      pose.x() == 0 && pose.y() == 0 && pose.z() == 0 && R == Eigen::Matrix3d::Identity();
+
+  for (const auto& [srcIdx, srcCell] : src)
+  {
+    Cell c  = srcCell;
+    c.ref   = {};
+    c.dirty = true;
+
+    global_index3d_t idx = srcIdx;
+    if (!isIdentity)
+    {
+      const auto srcCenter = globalIdxToCenter(srcIdx);
+
+      // The new cell is the one holding the moved mean:
+      double mx = 0;
+      double my = 0;
+      double mz = 0;
+      pose.composePoint(
+          srcCenter.x + srcCell.mean[0], srcCenter.y + srcCell.mean[1],
+          srcCenter.z + srcCell.mean[2], mx, my, mz);
+      ASSERTMSG_(
+          isIndexable(mx, my, mz),
+          "VoxelStatsMap: a frame change would move a cell out of the indexable range");
+      idx               = coordToGlobalIdx(mx, my, mz);
+      const auto center = globalIdxToCenter(idx);
+
+      c.mean[0] = static_cast<float>(mx - center.x);
+      c.mean[1] = static_cast<float>(my - center.y);
+      c.mean[2] = static_cast<float>(mz - center.z);
+      storeScatter(c, R * symFromUpper(srcCell.scatter) * R.transpose());
+
+      double rx = 0;
+      double ry = 0;
+      double rz = 0;
+      pose.composePoint(
+          srcCenter.x + srcCell.rep[0], srcCenter.y + srcCell.rep[1], srcCenter.z + srcCell.rep[2],
+          rx, ry, rz);
+      c.rep[0] = static_cast<float>(rx - center.x);
+      c.rep[1] = static_cast<float>(ry - center.y);
+      c.rep[2] = static_cast<float>(rz - center.z);
+      c.rep_d2 = c.rep[0] * c.rep[0] + c.rep[1] * c.rep[1] + c.rep[2] * c.rep[2];
+    }
+
+    auto [it, isNew] = out.try_emplace(idx, c);
+    if (!isNew)
+    {
+      mergeCells(it.value(), c, true /*sameScans*/);
+    }
+  }
+  return out;
+}
+
+void VoxelStatsMap::updateDirtyModels(cells_map_t& cells) const
+{
+  // One cell per task. Nothing is inserted from here on, so the cell pointers
+  // stay valid:
+  std::vector<std::pair<global_index3d_t, Cell*>> dirty;
+  for (auto it = cells.begin(); it != cells.end(); ++it)
+  {
+    if (it->second.dirty)
+    {
+      dirty.emplace_back(it->first, &it.value());
+    }
+  }
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+  tbb::parallel_for(
+      tbb::blocked_range<size_t>(0, dirty.size(), CELL_GRAIN_SIZE),
+      [&](const tbb::blocked_range<size_t>& r)
+      {
+        for (size_t k = r.begin(); k < r.end(); k++)
+        {
+          updateModel(dirty[k].first, *dirty[k].second);
+        }
+      });
+#else
+  for (auto& [idx, c] : dirty)
+  {
+    updateModel(idx, *c);
+  }
+#endif
+}
+
+void VoxelStatsMap::transform_map_left_multiply(const mrpt::poses::CPose3D& b)
+{
+  // Built aside, models included, so a failure leaves the map as it was:
+  cells_map_t moved = movedCells(cells_, b);
+  updateDirtyModels(moved);
+  cells_.swap(moved);
+  invalidateCaches();
+}
+
+void VoxelStatsMap::merge_with(
+    const mp2p_icp::MetricMapMergeCapable&     source,
+    const std::optional<mrpt::poses::CPose3D>& otherRelativePose)
+{
+  const auto* src = dynamic_cast<const VoxelStatsMap*>(&source);
+  ASSERTMSG_(src, "VoxelStatsMap::merge_with(): the source must be a VoxelStatsMap too");
+  ASSERT_(src != this);
+  ASSERTMSG_(
+      src->voxel_size_ == voxel_size_,
+      "VoxelStatsMap::merge_with(): both maps must have the same voxel size");
+
+  // The changed cells are built aside, models included, so a rejected merge
+  // leaves this map as it was. Source cells meeting each other saw the same
+  // scans of the source map; meeting a cell of this map, they saw different
+  // ones:
+  cells_map_t moved =
+      movedCells(src->cells_, otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()));
+  for (auto it = moved.begin(); it != moved.end(); ++it)
+  {
+    const auto dst = cells_.find(it->first);
+    if (dst != cells_.end())
+    {
+      Cell merged = dst->second;
+      mergeCells(merged, it->second, false /*sameScans*/);
+      it.value() = merged;
+    }
+  }
+  updateDirtyModels(moved);
+
+  // The commit. Only running out of memory can interrupt it (the table may
+  // grow), which leaves part of the merge in.
+  invalidateCaches();
+  for (const auto& [idx, c] : moved)
+  {
+    cells_.insert_or_assign(idx, c);
+  }
+  scans_inserted_ = saturatingAdd(scans_inserted_, src->scans_inserted_);
 }
 
 // =====================================

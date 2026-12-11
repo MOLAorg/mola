@@ -384,7 +384,11 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   rule: thickness and `plane_min_ratio`), refreshed at insertion, so queries are
   pure reads. Metric covariances (m^2). Own cell, then the closest active of 26
   neighbors within one cell diagonal. Pruning as TSDF (Chebyshev extent +
-  `max_cells`). Renders and exports active cell means. Tests:
+  `max_cells`). Renders and exports active cell means. Implements
+  `mp2p_icp::MetricMapMergeCapable` (a frame change, e.g. a map re-level, and
+  merging): cells move by their statistics, are re-binned by their moved mean,
+  and cells landing in one voxel merge as the union of their points (the larger
+  scan count on a frame change, the sum on a merge of two maps). Tests:
   `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
