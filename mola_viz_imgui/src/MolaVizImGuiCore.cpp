@@ -451,10 +451,8 @@ void MolaVizImGuiCore::render_frame(const window_name_t& name, PerWindowData& wd
   glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   {
-#if defined(MRPT_IMGUI_HAS_BACKGROUND_SCENE_VIEW)
     // The background scene is rendered from within ImGui draw data:
     std::lock_guard lk(wd.background_scene_mtx);
-#endif
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   }
   if (recorder_)
@@ -703,13 +701,9 @@ void MolaVizImGuiCore::render_background_scene(PerWindowData& wd)
     while (glGetError() != GL_NO_ERROR)
     {
     }
-#if defined(MRPT_IMGUI_HAS_BACKGROUND_SCENE_VIEW)
     // Straight into the window framebuffer, behind all windows, without an
     // intermediary FBO. The actual rendering happens later, in render_frame().
     wd.background_scene_view->renderAsBackground();
-#else
-    wd.background_scene_view->render();
-#endif
 
     read_back_camera(wd.cam, *wd.background_scene_view);
   }

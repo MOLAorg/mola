@@ -81,9 +81,7 @@ class IncrementalKDTree;
  * rotated along with the point coordinates by `insertObservation()` and by
  * `changeCoordinatesReference()`, so the stored ones are always expressed in
  * this map's frame. `insertAnotherMap()` called directly treats them as for any
- * `CGenericPointsMap`: it rotates them since MRPT 3.6.0, and copies them
- * verbatim before that, so with older versions a caller using that path must
- * rotate them itself (`mp2p_icp::rotateViewDirectionFields()`). A coordinate
+ * `CGenericPointsMap`: it rotates them. A coordinate
  * rewrite this class cannot see (a non-virtual `CPointsMap` mutator called
  * through a base pointer) leaves their frame unknown, so they are zeroed when
  * it is detected, and a zero direction never rejects a pairing.

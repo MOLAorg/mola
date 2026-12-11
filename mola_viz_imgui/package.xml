@@ -17,7 +17,7 @@
   <depend>mrpt_obs</depend>
   <depend>mrpt_gui</depend>
   <depend>mrpt_viz</depend>
-  <depend>mrpt_imgui</depend>
+  <depend version_gte="3.5.0">mrpt_imgui</depend> <!-- background scene view -->
 
   <depend>libglfw3-dev</depend>
 

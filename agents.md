@@ -933,15 +933,12 @@ before merging the page that uses it.
 
 ## Compatibility gates
 
-Last checked 2026-11-30, against the binary sync of humble, jazzy, kilted (active until its EOL is
-announced) and lyrical, and rosdistro for rolling (no synced binaries for its platform yet).
+Last checked 2026-12-11, against the binary sync of humble, jazzy and lyrical (kilted is EOL), and
+rosdistro for rolling (no synced binaries for its platform yet).
 MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versions are dead code.
 
 | Gate | Used in | Provided by | First version | Added | In all active distros |
 |---|---|---|---|---|---|
-| `MRPT_IMGUI_HAS_BACKGROUND_SCENE_VIEW` | `mola_viz_imgui/src/MolaVizImGuiCore.cpp` | MRPT | 3.5.0 | 2026-10-06 | no: lyrical (3.3.1) |
-| `MRPT_HAS_METRIC_MAP_POINTS_VIEW` | `mola_metric_maps`: `TSDF.h`, `NDT.h`, `HashedVoxelPointCloud.h`, `KeyframePointCloudMap.h`, tests | MRPT | 3.5.3 | 2026-10-16 | no: lyrical (3.3.1) |
-| `MRPT_VERSION < 0x030600` | `IncrementalPointCloud.cpp`, `KeyframePointCloudMap.cpp` | MRPT | 3.6.0 | 2026-10-31 | no: lyrical (3.3.1) |
 | nanoflann >= 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann | 1.11.0 | 2026-07-25 | no: every ROS distro ships it, but the mrpt3 PyPI wheel embeds nanoflann 1.10.1 |
-| `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | unreleased (after 4.2.0) | 2026-11-23 | no: not released yet |
+| `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | 4.3.0 | 2026-11-23 | no: humble (4.2.0), jazzy (4.1.0) |
 | `mp2p_icp/NearestCellCapable.h` found in `mp2p_icp_map`'s include directories (CMake, giving the public `MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP`) | `mola_metric_maps/CMakeLists.txt` (`VoxelStatsMap` sources and test), `src/register.cpp`, `tests/CMakeLists.txt` | mp2p_icp | unreleased (after 3.3.0) | 2026-12-04 | no: not released yet |

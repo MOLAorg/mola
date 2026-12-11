@@ -127,7 +127,6 @@ mola::KeyframePointCloudMap makeMapFromCloud(
 // (e.g. for the ROS 2 bridge):
 void test_as_points_map()
 {
-#if defined(MRPT_HAS_METRIC_MAP_POINTS_VIEW)
   const auto                        pts = makeGridPts();
   const mola::KeyframePointCloudMap m   = makeMapFromCloud(makeCloudWithViews(pts));
 
@@ -135,7 +134,6 @@ void test_as_points_map()
   const auto*                   view        = mrpt::maps::asPointsMap(asMetricMap);
   ASSERT_(view != nullptr);
   ASSERT_EQUAL_(view->size(), pts.size());
-#endif
 }
 
 // ── 1. Basic map lifecycle ──────────────────────────────────────────────────
