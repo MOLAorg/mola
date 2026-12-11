@@ -85,6 +85,13 @@ struct ScanGroup
   }
 };
 
+/// a + b, saturated at the largest uint32_t.
+uint32_t saturatingAdd(uint32_t a, uint32_t b)
+{
+  return static_cast<uint32_t>(std::min<uint64_t>(
+      std::numeric_limits<uint32_t>::max(), static_cast<uint64_t>(a) + static_cast<uint64_t>(b)));
+}
+
 Eigen::Matrix3d symFromUpper(const float* c)
 {
   Eigen::Matrix3d m;
@@ -165,7 +172,7 @@ void mergeGroup(
     c.rep[2] = g.rep[2];
   }
 
-  c.points += g.n;
+  c.points = saturatingAdd(c.points, g.n);
   if (c.scans < std::numeric_limits<uint16_t>::max())
   {
     c.scans++;
@@ -220,7 +227,7 @@ void mergeCells(VoxelStatsMap::Cell& a, const VoxelStatsMap::Cell& b, bool sameS
     a.rep[2] = b.rep[2];
   }
 
-  a.points += b.points;
+  a.points                     = saturatingAdd(a.points, b.points);
   constexpr uint32_t MAX_SCANS = std::numeric_limits<uint16_t>::max();
   if (sameScans)
   {
@@ -802,12 +809,12 @@ VoxelStatsMap::cells_map_t VoxelStatsMap::movedCells(
   return out;
 }
 
-void VoxelStatsMap::updateDirtyModels()
+void VoxelStatsMap::updateDirtyModels(cells_map_t& cells) const
 {
   // One cell per task. Nothing is inserted from here on, so the cell pointers
   // stay valid:
   std::vector<std::pair<global_index3d_t, Cell*>> dirty;
-  for (auto it = cells_.begin(); it != cells_.end(); ++it)
+  for (auto it = cells.begin(); it != cells.end(); ++it)
   {
     if (it->second.dirty)
     {
@@ -830,15 +837,15 @@ void VoxelStatsMap::updateDirtyModels()
     updateModel(idx, *c);
   }
 #endif
-  invalidateCaches();
 }
 
 void VoxelStatsMap::transform_map_left_multiply(const mrpt::poses::CPose3D& b)
 {
-  // Built aside, so a failure leaves the map as it was:
+  // Built aside, models included, so a failure leaves the map as it was:
   cells_map_t moved = movedCells(cells_, b);
+  updateDirtyModels(moved);
   cells_.swap(moved);
-  updateDirtyModels();
+  invalidateCaches();
 }
 
 void VoxelStatsMap::merge_with(
@@ -852,23 +859,30 @@ void VoxelStatsMap::merge_with(
       src->voxel_size_ == voxel_size_,
       "VoxelStatsMap::merge_with(): both maps must have the same voxel size");
 
-  // Source cells meeting each other saw the same scans of the source map;
-  // meeting a cell of this map, they saw different ones:
-  const cells_map_t moved =
+  // The changed cells are built aside, models included, so a failure leaves
+  // this map as it was. Source cells meeting each other saw the same scans of
+  // the source map; meeting a cell of this map, they saw different ones:
+  cells_map_t moved =
       movedCells(src->cells_, otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()));
-  for (const auto& [idx, c] : moved)
+  for (auto it = moved.begin(); it != moved.end(); ++it)
   {
-    auto [it, isNew] = cells_.try_emplace(idx, c);
-    if (!isNew)
+    const auto dst = cells_.find(it->first);
+    if (dst != cells_.end())
     {
-      mergeCells(it.value(), c, false /*sameScans*/);
+      Cell merged = dst->second;
+      mergeCells(merged, it->second, false /*sameScans*/);
+      it.value() = merged;
     }
   }
-  updateDirtyModels();
+  updateDirtyModels(moved);
 
-  scans_inserted_ = static_cast<uint32_t>(std::min<uint64_t>(
-      std::numeric_limits<uint32_t>::max(),
-      static_cast<uint64_t>(scans_inserted_) + src->scans_inserted_));
+  cells_.reserve(cells_.size() + moved.size());
+  for (const auto& [idx, c] : moved)
+  {
+    cells_.insert_or_assign(idx, c);
+  }
+  scans_inserted_ = saturatingAdd(scans_inserted_, src->scans_inserted_);
+  invalidateCaches();
 }
 
 // =====================================

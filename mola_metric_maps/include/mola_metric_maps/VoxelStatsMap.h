@@ -403,8 +403,8 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   [[nodiscard]] cells_map_t movedCells(
       const cells_map_t& src, const mrpt::poses::CPose3D& pose) const;
 
-  /// Recomputes the models of the cells marked dirty, and invalidates caches.
-  void updateDirtyModels();
+  /// Recomputes the models of the cells of `cells` marked dirty.
+  void updateDirtyModels(cells_map_t& cells) const;
 
   /// The core of insertScan(), from raw coordinates.
   void insertPointsAsScan(
