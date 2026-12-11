@@ -21,9 +21,12 @@
  * systems
  */
 
+#include <mola_kernel/interfaces/BusyStatusProvider.h>
 #include <mola_kernel/interfaces/Dataset_UI.h>
+#include <mola_kernel/interfaces/FilterBase.h>
 #include <mola_kernel/interfaces/OfflineDatasetSource.h>
 #include <mola_kernel/interfaces/RawDataSourceBase.h>
+#include <mola_kernel/utils/OfflineReplay.h>
 #include <mola_launcher/MolaLauncherApp.h>
 #include <mola_yaml/yaml_helpers.h>
 #include <mrpt/core/exceptions.h>
@@ -38,6 +41,7 @@
 
 #include <chrono>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 #include "MolaDLL_Loader.h"
@@ -105,6 +109,17 @@ std::string relative_to_abs_path(
   else
     return path;
 }
+
+/// In offline replay mode, the data sources read by the replay driver.
+RawDataSourceBase* replayedSource(const ExecutableBase::Ptr& m)
+{
+  auto* rds = dynamic_cast<RawDataSourceBase*>(m.get());
+  if (rds == nullptr || dynamic_cast<const OfflineDatasetSource*>(m.get()) == nullptr)
+  {
+    return nullptr;
+  }
+  return rds;
+}
 }  // namespace
 
 MolaLauncherApp::MolaLauncherApp() : mrpt::system::COutputLogger("MolaLauncherApp")
@@ -120,6 +135,8 @@ MolaLauncherApp::MolaLauncherApp() : mrpt::system::COutputLogger("MolaLauncherAp
   // do not filter these ones by *directory* name, since *filenames* will be
   // filtered later on:
   from_env_var_to_list("LD_LIBRARY_PATH", lib_search_paths_);
+
+  launcher_params_.offline_replay = mrpt::get_env<bool>("MOLA_OFFLINE_REPLAY", false);
 }
 
 MolaLauncherApp::~MolaLauncherApp()
@@ -138,6 +155,20 @@ void MolaLauncherApp::shutdown()
 
   MRPT_LOG_INFO_STREAM(
       "shutdown(): Shutting down " << running_threads_.size() << " module threads...");
+
+  // The offline replay feeds the modules: stop it first.
+  if (offline_replay_thread_.joinable())
+  {
+    {
+      std::lock_guard<std::mutex> lck(offline_replay_mtx_);
+      offline_replay_stop_ = true;
+      if (offline_replay_ != nullptr)
+      {
+        offline_replay_->request_stop();
+      }
+    }
+    offline_replay_thread_.join();
+  }
 
   // Stop data sources first
   MRPT_LOG_DEBUG("shutdown(): stopping RawDataSourceBase modules.");
@@ -395,6 +426,27 @@ void MolaLauncherApp::spin()
 
   MRPT_TRY_START
 
+  // Offline replay: every data source must be an offline dataset.
+  if (launcher_params_.offline_replay)
+  {
+    for (const auto& [name, th] : running_threads_)
+    {
+      // Filters are fed by other sources, so they are fine:
+      if (dynamic_cast<const RawDataSourceBase*>(th.impl.get()) != nullptr &&
+          dynamic_cast<const FilterBase*>(th.impl.get()) == nullptr &&
+          replayedSource(th.impl) == nullptr)
+      {
+        THROW_EXCEPTION_FMT(
+            "Offline replay mode (MOLA_OFFLINE_REPLAY / --offline-replay) needs every data source "
+            "to be an offline dataset (mola::OfflineDatasetSource), but module `%s` is not.",
+            name.c_str());
+      }
+    }
+    MRPT_LOG_INFO(
+        "Offline replay mode: dataset entries are delivered in order, each one once every "
+        "module is idle. Seeking from the dataset panel is not supported in this mode.");
+  }
+
   // Launch working threads:
   // ---------------------------------
   // Sort by launch priority:
@@ -421,6 +473,11 @@ void MolaLauncherApp::spin()
             [&ds, this] { return !threads_must_end_ && ds.initialization_done; });
       }
     }
+  }
+
+  if (launcher_params_.offline_replay)
+  {
+    offline_replay_thread_ = std::thread(&MolaLauncherApp::offline_replay_thread, this);
   }
 
   // Main SLAM/Localization infinite loop
@@ -476,6 +533,10 @@ void MolaLauncherApp::executor_thread(InfoPerRunningThread& rds)
 
     mrpt::system::CRateTimer timer(rds.execution_rate);
 
+    // In offline replay mode, the replay thread feeds the data sources instead:
+    const bool spunByOfflineReplay =
+        launcher_params_.offline_replay && replayedSource(rds.impl) != nullptr;
+
     // Offline dataset sources replay data at their own pace (they catch up in
     // the next cycle), so for them the launcher rate is just a polling rate and
     // missing it is not an actual problem. The same goes for sources with a
@@ -502,7 +563,7 @@ void MolaLauncherApp::executor_thread(InfoPerRunningThread& rds)
     while (!threads_must_end_ && !rds.this_thread_must_end && !rds.impl->requestedShutdown())
     {
       // Only if all modules are correctly initialized:
-      if (pending_initializations_ == 0)
+      if (pending_initializations_ == 0 && !spunByOfflineReplay)
       {
         // Run the main module loop code:
         rds.impl->spinOnce();
@@ -611,7 +672,141 @@ void MolaLauncherApp::internal_spin_tasks()
   const auto mem_used = mrpt::system::getMemoryUsage();
   profiler_.registerUserMeasure("memory_used", mem_used);
 
+  // Offline replay: pause and speed come from the dataset panel of the sources.
+  {
+    std::lock_guard<std::mutex> lck(offline_replay_mtx_);
+    if (offline_replay_ != nullptr)
+    {
+      bool                        paused = false;
+      std::optional<double>       speed;
+      std::lock_guard<std::mutex> lckThreads(running_threads_mtx_);
+      for (const auto& [name, th] : running_threads_)
+      {
+        const auto* ui = dynamic_cast<const Dataset_UI*>(th.impl.get());
+        if (ui == nullptr || replayedSource(th.impl) == nullptr)
+        {
+          continue;
+        }
+        paused = paused || ui->datasetUI_paused();
+        if (!speed)
+        {
+          speed = ui->datasetUI_playback_speed();
+        }
+      }
+      offline_replay_->set_paused(paused);
+      offline_replay_->set_max_speed(speed.value_or(0));
+    }
+  }
+
   MRPT_END
+}
+
+void MolaLauncherApp::offline_replay_thread()
+{
+  using namespace std::chrono_literals;
+  mrpt::system::thread_name("offline_replay");
+
+  try
+  {
+    // Sources are only read once every module is initialized:
+    const auto mustEnd = [this]() { return threads_must_end_ || offline_replay_stop_; };
+    while (pending_initializations_ != 0 && !mustEnd())
+    {
+      std::this_thread::sleep_for(10ms);
+    }
+    if (mustEnd())
+    {
+      return;
+    }
+
+    OfflineReplay                   replay;
+    std::vector<RawDataSourceBase*> sources;
+    std::optional<double>           speed;
+    bool                            paused = false;
+    {
+      std::lock_guard<std::mutex> lck(running_threads_mtx_);
+      for (const auto& [name, th] : running_threads_)
+      {
+        if (auto* rds = replayedSource(th.impl); rds != nullptr)
+        {
+          replay.add_source(std::dynamic_pointer_cast<OfflineDatasetSource>(th.impl));
+          sources.push_back(rds);
+          if (const auto* ui = dynamic_cast<const Dataset_UI*>(rds); ui != nullptr)
+          {
+            // e.g. a source starting paused:
+            paused = paused || ui->datasetUI_paused();
+            if (!speed)
+            {
+              speed = ui->datasetUI_playback_speed();
+            }
+          }
+        }
+        if (auto* bp = dynamic_cast<BusyStatusProvider*>(th.impl.get()); bp != nullptr)
+        {
+          replay.add_busy_provider(bp);
+        }
+      }
+    }
+    replay.set_max_speed(speed.value_or(0));
+    replay.set_paused(paused);
+
+    // Each entry goes out through its own source, to its consumers:
+    size_t nObservations = 0;
+    replay.on_entry      = [&](const ReplayStep& step)
+    {
+      sources.at(step.source_index)->sendOfflineEntryToFrontEnds(step.frame);
+      nObservations += step.frame->size();
+    };
+
+    // Reachable from other threads (pause, speed, stop) while it runs:
+    struct Registration
+    {
+      Registration(MolaLauncherApp& a, OfflineReplay* r) : app(a)
+      {
+        std::lock_guard<std::mutex> lck(app.offline_replay_mtx_);
+        app.offline_replay_ = r;
+        if (app.offline_replay_stop_)
+        {
+          r->request_stop();  // run() then returns at once
+        }
+      }
+      ~Registration()
+      {
+        std::lock_guard<std::mutex> lck(app.offline_replay_mtx_);
+        app.offline_replay_ = nullptr;
+      }
+      Registration(const Registration&)               = delete;
+      Registration&    operator=(const Registration&) = delete;
+      MolaLauncherApp& app;
+    };
+    {
+      const Registration registration(*this, &replay);
+      replay.run();
+    }
+
+    if (mustEnd())
+    {
+      return;
+    }
+
+    const auto st = replay.stats();
+    MRPT_LOG_INFO_FMT(
+        "Offline replay done: %zu dataset entries, %zu observations, in %.1f s.", st.entries,
+        nObservations, st.wall_time);
+
+    // Same as reaching the end of a dataset in timed playback:
+    for (auto* rds : sources)
+    {
+      rds->notifyOfflineReplayEnded();
+    }
+  }
+  catch (const std::exception& e)
+  {
+    MRPT_LOG_ERROR_STREAM(
+        "Error: Will shutdown since the offline replay ended due to an exception:\n"
+        << mrpt::exception_to_str(e));
+    threads_must_end_ = true;
+  }
 }
 
 std::map<MolaLauncherApp::module_name_t, MolaLauncherApp::module_shared_path_t>

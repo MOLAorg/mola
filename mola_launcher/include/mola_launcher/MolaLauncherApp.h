@@ -33,6 +33,8 @@
 
 namespace mola
 {
+class OfflineReplay;
+
 /** Main launcher for a MOLA system. See mola-cli for a ready-to-use program.
  * \ingroup mola_launcher_grp */
 class MolaLauncherApp : public mrpt::system::COutputLogger
@@ -173,6 +175,17 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
   struct Parameters
   {
     bool enforce_initialize_one_at_a_time{false};
+
+    /** Offline replay mode (see mola::OfflineReplay): instead of playing back
+     * in real time, the entries of the dataset sources are delivered in order,
+     * each one once every module is idle, so no input is ever dropped and runs
+     * are reproducible. Every data source must be a mola::OfflineDatasetSource.
+     * The playback speed of the sources (e.g. `time_warp_scale` or the GUI
+     * dataset panel) is used as a speed cap (0: as fast as possible), and their
+     * pause button works; seeking does not. Set from the environment variable
+     * `MOLA_OFFLINE_REPLAY` (default: false) at construction, or with
+     * `mola-cli --offline-replay`. */
+    bool offline_replay{false};
   };
 
   Parameters launcher_params_;
@@ -212,6 +225,15 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
   std::atomic<int> pending_initializations_{0};
 
   void executor_thread(InfoPerRunningThread& rds);  //!< Thread func.
+
+  /** Offline replay mode: thread running the replay of all data sources. */
+  void        offline_replay_thread();
+  std::thread offline_replay_thread_;
+  /** The running replay, to forward pause/speed changes and stop requests. */
+  OfflineReplay*     offline_replay_ = nullptr;
+  mutable std::mutex offline_replay_mtx_;
+  /** Set by shutdown(), also before the replay starts. */
+  std::atomic_bool offline_replay_stop_{false};
 
   /** Set to true to command all running threads to exit */
   std::atomic_bool threads_must_end_{false};

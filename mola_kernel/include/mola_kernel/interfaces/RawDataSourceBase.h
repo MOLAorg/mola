@@ -26,6 +26,7 @@
 #include <mrpt/core/pimpl.h>
 #include <mrpt/io/CCompressedOutputStream.h>
 #include <mrpt/obs/CObservation.h>
+#include <mrpt/obs/CSensoryFrame.h>
 #include <mrpt/version.h>  // MRPT_VERSION
 
 #include <mutex>
@@ -98,6 +99,21 @@ class RawDataSourceBase : public mola::ExecutableBase
    * is no correction.
    */
   void initialize(const Yaml& cfg) override final;
+
+  /** @name Offline replay (see mola::OfflineReplay)
+   *  Used by `mola-cli` in offline replay mode, which then never calls
+   *  spinOnce() on dataset sources: the replay driver reads the entries
+   *  (mola::OfflineDatasetSource) and hands each one to its source here.
+   *  @{ */
+
+  /** Sends the observations of one dataset entry to the attached consumers,
+   *  in order, exactly as during timed playback, but at the caller's pace. */
+  void sendOfflineEntryToFrontEnds(const mrpt::obs::CSensoryFrame::Ptr& sf);
+
+  /** The replay of this dataset is over: same effect as reaching its end
+   *  during timed playback (e.g. quitting, with `quit_mola_app_on_dataset_end`). */
+  void notifyOfflineReplayEnded();
+  /** @} */
 
  protected:
   /** Loads children specific parameters */

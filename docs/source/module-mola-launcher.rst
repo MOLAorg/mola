@@ -55,6 +55,12 @@ SYNOPSIS
          NOT** use in production, only to benchmark short runs (unbounded
          memory usage)
 
+       --offline-replay
+         Offline replay mode: dataset entries are delivered in order, each one
+         once every module is idle, so no input is dropped and runs are
+         reproducible. All data sources must be offline datasets. Same as the
+         environment variable MOLA_OFFLINE_REPLAY=true.
+
        --rtti-list-all
          Loads all MOLA modules, then list all classes registered via
          mrpt::rtti, and exits.
@@ -106,6 +112,42 @@ Example: To list all known ICP solvers:
   mp2p_icp::Solver_Horn
   mp2p_icp::Solver_OLAE
 
+
+.. _mola_cli_offline_replay:
+
+Offline replay mode
+-------------------
+
+By default, dataset sources replay in real time (scaled by their
+``time_warp_scale``): a module that falls behind has to drop input, so results
+depend on the speed of the computer and change from run to run. That is the
+right test of a system meant to run on a robot.
+
+To evaluate on a dataset instead, use ``mola-cli --offline-replay`` (or set
+``MOLA_OFFLINE_REPLAY=true``): the dataset entries of all sources are merged in
+timestamp order and each one is delivered only once every module that reports
+its activity (``mola::BusyStatusProvider``) is idle, so nothing is dropped and
+two runs give identical results. At the end of the input, those modules flush
+any data they were holding back, and then the usual end-of-dataset behavior
+follows (e.g. ``quit_mola_app_on_dataset_end``). See
+:ref:`concept_offline_replay`.
+
+- Every data source must be an offline dataset (rawlog, rosbag2, KITTI,...):
+  a live source (sensor drivers, the ROS 2 bridge) is an error at startup.
+  Rawlog sources need ``read_all_first: true``.
+- The playback speed of the sources (``time_warp_scale``, or the dataset panel
+  of the GUI) is used as a speed limit: ``0`` means as fast as possible. Pause
+  works from the GUI too. Seeking (teleport) does not.
+
+Example: LiDAR odometry on a rawlog, headless, as fast as possible, quitting at
+the end:
+
+.. code-block:: none
+
+  MOLA_WITH_GUI=false MOLA_TIME_WARP=0 MOLA_QUIT_ON_DATASET_END=true \
+  MOLA_INPUT_RAWLOG=dataset.rawlog MOLA_INPUT_RAWLOG_READ_ALL_FIRST=true \
+    mola-cli --offline-replay \
+    $(ros2 pkg prefix mola_lidar_odometry)/share/mola_lidar_odometry/mola-cli-launchs/lidar_odometry_from_rawlog.yaml
 
 Number of threads
 -----------------

@@ -82,7 +82,8 @@ void mola_install_signal_handler()
 // -----------------------------------------------------
 int mola_cli_launch_slam(
     const std::vector<std::string>& yamlFiles, const std::string& verbosity, bool enableProfiler,
-    bool enableProfilerWhole, const std::optional<std::vector<std::string>>& rosArgs)
+    bool enableProfilerWhole, bool offlineReplay,
+    const std::optional<std::vector<std::string>>& rosArgs)
 {
   using namespace std::string_literals;
 
@@ -116,6 +117,10 @@ int mola_cli_launch_slam(
 
   app.profiler_.enable(enableProfiler || enableProfilerWhole);
   app.profiler_.enableKeepWholeHistory(enableProfilerWhole);
+  if (offlineReplay)
+  {
+    app.launcher_params_.offline_replay = true;
+  }
 
   // Load and set up each YAML config file. All `modules` sections are merged
   // together into the same running system.
@@ -254,6 +259,13 @@ int main(int argc, char** argv)
         "**DO NOT** use in production, only to benchmark short runs "
         "(unbounded memory usage)");
 
+    bool argOfflineReplay = false;
+    cli.add_flag(
+        "--offline-replay", argOfflineReplay,
+        "Offline replay mode: dataset entries are delivered in order, each one once every module "
+        "is idle, so no input is dropped and runs are reproducible. All data sources must be "
+        "offline datasets. Same as the environment variable MOLA_OFFLINE_REPLAY=true.");
+
     bool argRttiListAll = false;
     cli.add_flag(
         "--rtti-list-all", argRttiListAll,
@@ -326,7 +338,8 @@ int main(int argc, char** argv)
 
     // Default task:
     return mola_cli_launch_slam(
-        argYamlCfg, argVerbosityLevel, argEnableProfiler, argEnableProfilerWhole, rosArgs);
+        argYamlCfg, argVerbosityLevel, argEnableProfiler, argEnableProfilerWhole, argOfflineReplay,
+        rosArgs);
   }
   catch (std::exception& e)
   {
