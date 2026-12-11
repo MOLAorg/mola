@@ -20,7 +20,7 @@
   <depend>mrpt_viz</depend>
   <build_depend>eigen</build_depend>
   <depend>cli11</depend>
-  <depend>mp2p_icp</depend>  <!-- actually, just the mp2p_icp_map library -->
+  <depend version_gte="3.4.0">mp2p_icp</depend>  <!-- actually, just the mp2p_icp_map library; NearestCellCapable for VoxelStatsMap -->
 
   <depend>tbb</depend>
   <depend>nanoflann_vendor</depend>  <!-- k-d tree index of mola::IncrementalPointCloud -->
