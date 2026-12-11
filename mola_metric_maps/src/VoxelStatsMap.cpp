@@ -739,58 +739,73 @@ bool VoxelStatsMap::internal_insertObservation(
 // Frame change and merging
 // =====================================
 
-void VoxelStatsMap::addMovedCells(
-    const cells_map_t& src, const mrpt::poses::CPose3D& pose, bool sameScans)
+VoxelStatsMap::cells_map_t VoxelStatsMap::movedCells(
+    const cells_map_t& src, const mrpt::poses::CPose3D& pose) const
 {
+  cells_map_t out;
+  out.reserve(src.size());
+
   const Eigen::Matrix3d R = pose.getRotationMatrix().asEigen();
+
+  // The identity keeps the voxels: rebuilding them from the stored float
+  // offsets could move a mean lying on a voxel boundary to the next voxel.
+  const bool isIdentity =
+      pose.x() == 0 && pose.y() == 0 && pose.z() == 0 && R == Eigen::Matrix3d::Identity();
 
   for (const auto& [srcIdx, srcCell] : src)
   {
-    const auto srcCenter = globalIdxToCenter(srcIdx);
-
-    // The new cell is the one holding the moved mean:
-    double mx = 0;
-    double my = 0;
-    double mz = 0;
-    pose.composePoint(
-        srcCenter.x + srcCell.mean[0], srcCenter.y + srcCell.mean[1], srcCenter.z + srcCell.mean[2],
-        mx, my, mz);
-    if (!isIndexable(mx, my, mz))
-    {
-      continue;
-    }
-    const auto idx    = coordToGlobalIdx(mx, my, mz);
-    const auto center = globalIdxToCenter(idx);
-
-    Cell c    = srcCell;
-    c.mean[0] = static_cast<float>(mx - center.x);
-    c.mean[1] = static_cast<float>(my - center.y);
-    c.mean[2] = static_cast<float>(mz - center.z);
-    storeScatter(c, R * symFromUpper(srcCell.scatter) * R.transpose());
-
-    double rx = 0;
-    double ry = 0;
-    double rz = 0;
-    pose.composePoint(
-        srcCenter.x + srcCell.rep[0], srcCenter.y + srcCell.rep[1], srcCenter.z + srcCell.rep[2],
-        rx, ry, rz);
-    c.rep[0] = static_cast<float>(rx - center.x);
-    c.rep[1] = static_cast<float>(ry - center.y);
-    c.rep[2] = static_cast<float>(rz - center.z);
-    c.rep_d2 = c.rep[0] * c.rep[0] + c.rep[1] * c.rep[1] + c.rep[2] * c.rep[2];
-
+    Cell c  = srcCell;
     c.ref   = {};
     c.dirty = true;
 
-    auto [it, isNew] = cells_.try_emplace(idx, c);
+    global_index3d_t idx = srcIdx;
+    if (!isIdentity)
+    {
+      const auto srcCenter = globalIdxToCenter(srcIdx);
+
+      // The new cell is the one holding the moved mean:
+      double mx = 0;
+      double my = 0;
+      double mz = 0;
+      pose.composePoint(
+          srcCenter.x + srcCell.mean[0], srcCenter.y + srcCell.mean[1],
+          srcCenter.z + srcCell.mean[2], mx, my, mz);
+      ASSERTMSG_(
+          isIndexable(mx, my, mz),
+          "VoxelStatsMap: a frame change would move a cell out of the indexable range");
+      idx               = coordToGlobalIdx(mx, my, mz);
+      const auto center = globalIdxToCenter(idx);
+
+      c.mean[0] = static_cast<float>(mx - center.x);
+      c.mean[1] = static_cast<float>(my - center.y);
+      c.mean[2] = static_cast<float>(mz - center.z);
+      storeScatter(c, R * symFromUpper(srcCell.scatter) * R.transpose());
+
+      double rx = 0;
+      double ry = 0;
+      double rz = 0;
+      pose.composePoint(
+          srcCenter.x + srcCell.rep[0], srcCenter.y + srcCell.rep[1], srcCenter.z + srcCell.rep[2],
+          rx, ry, rz);
+      c.rep[0] = static_cast<float>(rx - center.x);
+      c.rep[1] = static_cast<float>(ry - center.y);
+      c.rep[2] = static_cast<float>(rz - center.z);
+      c.rep_d2 = c.rep[0] * c.rep[0] + c.rep[1] * c.rep[1] + c.rep[2] * c.rep[2];
+    }
+
+    auto [it, isNew] = out.try_emplace(idx, c);
     if (!isNew)
     {
-      mergeCells(it.value(), c, sameScans);
+      mergeCells(it.value(), c, true /*sameScans*/);
     }
   }
+  return out;
+}
 
-  // Models, one cell per task. Nothing is inserted from here on, so the cell
-  // pointers stay valid:
+void VoxelStatsMap::updateDirtyModels()
+{
+  // One cell per task. Nothing is inserted from here on, so the cell pointers
+  // stay valid:
   std::vector<std::pair<global_index3d_t, Cell*>> dirty;
   for (auto it = cells_.begin(); it != cells_.end(); ++it)
   {
@@ -820,10 +835,10 @@ void VoxelStatsMap::addMovedCells(
 
 void VoxelStatsMap::transform_map_left_multiply(const mrpt::poses::CPose3D& b)
 {
-  cells_map_t old;
-  old.swap(cells_);
-  cells_.reserve(old.size());
-  addMovedCells(old, b, true /*sameScans*/);
+  // Built aside, so a failure leaves the map as it was:
+  cells_map_t moved = movedCells(cells_, b);
+  cells_.swap(moved);
+  updateDirtyModels();
 }
 
 void VoxelStatsMap::merge_with(
@@ -837,9 +852,19 @@ void VoxelStatsMap::merge_with(
       src->voxel_size_ == voxel_size_,
       "VoxelStatsMap::merge_with(): both maps must have the same voxel size");
 
-  addMovedCells(
-      src->cells_, otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()),
-      false /*sameScans*/);
+  // Source cells meeting each other saw the same scans of the source map;
+  // meeting a cell of this map, they saw different ones:
+  const cells_map_t moved =
+      movedCells(src->cells_, otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()));
+  for (const auto& [idx, c] : moved)
+  {
+    auto [it, isNew] = cells_.try_emplace(idx, c);
+    if (!isNew)
+    {
+      mergeCells(it.value(), c, false /*sameScans*/);
+    }
+  }
+  updateDirtyModels();
 
   scans_inserted_ = static_cast<uint32_t>(std::min<uint64_t>(
       std::numeric_limits<uint32_t>::max(),

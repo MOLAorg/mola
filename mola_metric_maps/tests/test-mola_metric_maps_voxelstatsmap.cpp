@@ -662,7 +662,75 @@ void test_identity_frame_change()
         ASSERT_NEAR_((s1->mean - s0->mean).norm(), 0.0, 1e-6);
         ASSERT_LT_((s1->cov.asEigen() - s0->cov.asEigen()).cwiseAbs().maxCoeff(), 1e-7);
       });
+  // Means on a voxel boundary stay in their voxels, as a frame change and as
+  // a merge into an empty map:
+  {
+    mola::VoxelStatsMap edge(VOXEL);
+    auto                pc = mrpt::maps::CSimplePointsMap::Create();
+    pc->insertPointFast(-1e-9f, 0.1f, 0.1f);
+    pc->insertPointFast(+1e-9f, 0.1f, 0.1f);
+    insert(edge, *pc);
+    ASSERT_EQUAL_(edge.size(), 2U);
+
+    mola::VoxelStatsMap merged(VOXEL);
+    merged.merge_with(edge);
+    ASSERT_EQUAL_(merged.size(), 2U);
+
+    edge.transform_map_left_multiply(mrpt::poses::CPose3D::Identity());
+    ASSERT_EQUAL_(edge.size(), 2U);
+    for (const auto* m2 : {&edge, &merged})
+    {
+      ASSERT_EQUAL_(m2->cellStats(idx_t(-1, 0, 0))->points, 1U);
+      ASSERT_EQUAL_(m2->cellStats(idx_t(0, 0, 0))->points, 1U);
+    }
+  }
   std::cout << "test_identity_frame_change: OK\n";
+}
+
+// A frame change that would move a cell out of the indexable range throws, and
+// leaves the map as it was.
+void test_frame_change_out_of_range()
+{
+  mola::VoxelStatsMap m(0.01f);
+  auto                pc = mrpt::maps::CSimplePointsMap::Create();
+  pc->insertPointFast(0.105f, 0.0f, 0.0f);
+  pc->insertPointFast(5.0e6f, 0.0f, 0.0f);
+  insert(m, *pc);
+  ASSERT_EQUAL_(m.size(), 2U);
+  const auto before = m.cellStats(m.coordToGlobalIdx(0.105, 0.0, 0.0));
+  ASSERT_(before.has_value());
+
+  // 5e6 m + 0.6e6 m is beyond 2^29 cells of 1 cm:
+  const auto far    = mrpt::poses::CPose3D::FromTranslation(0.6e6, 0, 0);
+  bool       thrown = false;
+  try
+  {
+    m.transform_map_left_multiply(far);
+  }
+  catch (const std::exception&)
+  {
+    thrown = true;
+  }
+  ASSERT_(thrown);
+  ASSERT_EQUAL_(m.size(), 2U);
+  const auto after = m.cellStats(m.coordToGlobalIdx(0.105, 0.0, 0.0));
+  ASSERT_(after.has_value());
+  ASSERT_EQUAL_(after->points, before->points);
+  ASSERT_NEAR_((after->mean - before->mean).norm(), 0.0, 1e-12);
+
+  mola::VoxelStatsMap dst(0.01f);
+  thrown = false;
+  try
+  {
+    dst.merge_with(m, far);
+  }
+  catch (const std::exception&)
+  {
+    thrown = true;
+  }
+  ASSERT_(thrown);
+  ASSERT_EQUAL_(dst.size(), 0U);
+  std::cout << "test_frame_change_out_of_range: OK\n";
 }
 
 // Merging two maps gives the map of all their scans; scan counts add up.
@@ -700,6 +768,32 @@ void test_merge_with()
             1e-5 + 1e-4 * s0->cov.asEigen().cwiseAbs().maxCoeff());
       });
 
+  // With a pose, source cells that meet each other saw the same source scans:
+  // merged into an empty map, the source is just moved.
+  {
+    std::mt19937        rng(33);
+    mola::VoxelStatsMap src(VOXEL);
+    fillMixedScene(src, rng, 4);
+    mola::VoxelStatsMap moved = src;
+    moved.transform_map_left_multiply(aFrameChange());
+    ASSERT_LT_(moved.size(), src.size());  // some source cells met
+
+    mola::VoxelStatsMap dst(VOXEL);
+    dst.merge_with(src, aFrameChange());
+    ASSERT_EQUAL_(dst.scansInserted(), src.scansInserted());
+    ASSERT_EQUAL_(dst.size(), moved.size());
+    moved.visitAllCells(
+        [&](const idx_t& idx, const mola::VoxelStatsMap::Cell& c)
+        {
+          const auto s0 = moved.cellStats(idx);
+          const auto s1 = dst.cellStats(idx);
+          ASSERT_(s1.has_value());
+          ASSERT_EQUAL_(s1->points, c.points);
+          ASSERT_EQUAL_(s1->scans, c.scans);
+          ASSERT_NEAR_((s1->mean - s0->mean).norm(), 0.0, 1e-9);
+        });
+  }
+
   // Only maps of the same class and voxel size can be merged:
   const auto throws = [](const std::function<void()>& f)
   {
@@ -735,6 +829,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_frame_change_is_the_moved_union();
     test_frame_change_keeps_models();
     test_identity_frame_change();
+    test_frame_change_out_of_range();
     test_merge_with();
     return 0;
   }

@@ -243,7 +243,8 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /** Adds the cells of another VoxelStatsMap with the same voxel size, moved
    *  first by `otherRelativePose` if given (as transform_map_left_multiply()
    *  does). Both maps saw different scans, so the scan counts of merged cells,
-   *  and of the maps, add up. */
+   *  and of the maps, add up. Throws, leaving this map unchanged, if a moved
+   *  cell would be out of the indexable range (see isIndexable()). */
   void merge_with(
       const mp2p_icp::MetricMapMergeCapable&     source,
       const std::optional<mrpt::poses::CPose3D>& otherRelativePose = std::nullopt) override;
@@ -251,7 +252,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /** Re-expresses the map in another frame, p' = b (+) p: each cell is moved
    *  and re-binned by its new mean, and cells landing in the same voxel are
    *  merged. Those mostly saw the same scans, so a merged cell keeps the
-   *  larger of their scan counts, not the sum. Models are recomputed. */
+   *  larger of their scan counts, not the sum. Models are recomputed. Throws,
+   *  leaving the map unchanged, if a moved cell would be out of the indexable
+   *  range (see isIndexable()). */
   void transform_map_left_multiply(const mrpt::poses::CPose3D& b) override;
 
   /** @} */
@@ -393,11 +396,15 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   /// Removes cells far from the robot, see TInsertionOptions.
   void pruneFarCells(const mrpt::math::TPoint3D& robotPosition);
 
-  /// Adds the cells of `src` (same voxel size), moved by `pose`, merging
-  /// them with the cells already there, and refreshes the changed models.
-  /// `sameScans`: whether colliding cells saw the same scans (see
-  /// transform_map_left_multiply()) or different ones (see merge_with()).
-  void addMovedCells(const cells_map_t& src, const mrpt::poses::CPose3D& pose, bool sameScans);
+  /// The cells of `src` (same voxel size) moved by `pose` and re-binned by
+  /// their moved means; cells of `src` landing in the same voxel are merged as
+  /// having seen the same scans. The identity keeps every cell in its voxel.
+  /// Throws if a moved mean cannot be indexed, so callers change nothing then.
+  [[nodiscard]] cells_map_t movedCells(
+      const cells_map_t& src, const mrpt::poses::CPose3D& pose) const;
+
+  /// Recomputes the models of the cells marked dirty, and invalidates caches.
+  void updateDirtyModels();
 
   /// The core of insertScan(), from raw coordinates.
   void insertPointsAsScan(
