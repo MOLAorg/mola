@@ -17,6 +17,7 @@
  * @date   Dec 11, 2026
  */
 
+#include <mola_kernel/interfaces/RawDataSourceBase.h>
 #include <mola_kernel/utils/OfflineReplay.h>
 #include <mrpt/core/exceptions.h>
 
@@ -128,6 +129,10 @@ class MergedReader
       pending_error_ = std::current_exception();
     }
 
+    // Data sources correct LiDAR beams as they send observations, but these
+    // go to the consumers directly: correct them here, once loaded. A cloud
+    // is corrected at most once, so sources that already did it are fine.
+    const auto* rds = dynamic_cast<const RawDataSourceBase*>(sources_[e.source_index].src.get());
     for (const auto& o : *e.frame)
     {
       if (!o)
@@ -142,6 +147,11 @@ class MergedReader
       {
         // Left unloaded: a consumer that uses it gets the error from its own
         // load() call, and the others are not affected.
+        continue;
+      }
+      if (rds != nullptr)
+      {
+        rds->applyLidarBeamCorrection(o);
       }
     }
     return e;
