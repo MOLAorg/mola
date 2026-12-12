@@ -22,10 +22,10 @@ a slightly different trajectory, which is worse.
      - Real time, as if the sensor were live
      - As fast as the machine allows
    * - Drops scans under load
-     - **Yes**
+     - **Yes** (no, with ``--offline-replay``)
      - No
    * - Reproducible run to run
-     - **No**
+     - **No** (yes, with ``--offline-replay``)
      - Yes, with the precautions below
    * - Use it for
      - Looking at your data, sanity checks, demos
@@ -50,6 +50,26 @@ what else your machine was doing at the time.
 This is not a small correction. On one sequence, the difference between
 real-time-paced and batch processing moved absolute pose error by several
 times.
+
+
+Lossless replay in the GUI: ``--offline-replay``
+-------------------------------------------------
+
+``mola-cli`` can also replay a dataset the way the offline CLI does (see
+:ref:`mola_cli_offline_replay`): each dataset entry is delivered in order, once
+every module is done with the previous one, so no scan is dropped and the
+result does not depend on timing. Pass ``--offline-replay`` to any
+``mola-lo-gui-*`` dataset wrapper, or set ``MOLA_OFFLINE_REPLAY=true``:
+
+.. code-block:: bash
+
+   mola-lo-gui-kitti 00 --offline-replay
+
+The wrappers then apply the offline CLI's defaults listed below, so the
+trajectory is the same as the one of the matching ``mola-lo-cli-*`` wrapper.
+The playback speed set in the GUI becomes a speed limit (0: as fast as
+possible), and pause works. Live sensors (``mola-lo-gui-ouster``) cannot be
+replayed. This needs MOLA releases newer than 3.8.0.
 
 
 Making a CLI run bit-identical
