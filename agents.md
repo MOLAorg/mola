@@ -243,10 +243,14 @@ Other key types:
   consumer in registration order (each with an optional selector, e.g.
   `select_first_of_classes()`), wait until every `BusyStatusProvider` (consumers
   and `add_busy_provider()`) is idle, `after_step` hook (false ends the input).
-  Read-ahead thread (`load()` included) is the only one touching the sources;
-  several sources are merged by stamp. At the end, `on_end_of_input` (default:
-  `onEndOfInput()` + wait, per provider in order). Optional pacing
-  (`max_speed`), pause, `request_stop()`. Tests: `tests/test_offline_replay.cpp`.
+  Read-ahead thread (`load()` included; a failed load leaves the observation
+  unloaded for its consumer) is the only one touching the sources; several
+  sources are merged by stamp. Providers may hand work to each other in any
+  registration order (acyclic): "idle" takes N all-idle polls in a row, and the
+  default `on_end_of_input` runs N rounds of `onEndOfInput()` + wait (N =
+  providers), so `onEndOfInput()` must tolerate repeated calls. Optional pacing
+  (`max_speed`, sliced sleeps), pause, `request_stop()`. Tests:
+  `tests/test_offline_replay.cpp`.
 
 ### `mola_yaml` — YAML Parser
 Features: variable substitution (`$var`), file includes (`@include`), deep-merge

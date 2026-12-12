@@ -40,6 +40,7 @@ struct Entry
   size_t                        source_index = 0;
   size_t                        entry_index  = 0;
   mrpt::Clock::time_point       stamp;
+  bool                          stamped = false;  ///< false: no stamp in its source yet
   mrpt::obs::CSensoryFrame::Ptr frame;
   std::exception_ptr            error;
 };
@@ -129,9 +130,18 @@ class MergedReader
 
     for (const auto& o : *e.frame)
     {
-      if (o)
+      if (!o)
+      {
+        continue;
+      }
+      try
       {
         o->load();
+      }
+      catch (const std::exception&)
+      {
+        // Left unloaded: a consumer that uses it gets the error from its own
+        // load() call, and the others are not affected.
       }
     }
     return e;
@@ -165,8 +175,9 @@ class MergedReader
       s.last_stamp = *t;
     }
     // An entry without stamps keeps the previous stamp of its source:
-    e.stamp = s.last_stamp.value_or(mrpt::Clock::time_point());
-    s.head  = std::move(e);
+    e.stamped = s.last_stamp.has_value();
+    e.stamp   = s.last_stamp.value_or(mrpt::Clock::time_point());
+    s.head    = std::move(e);
   }
 
   std::vector<SourceRange> sources_;
@@ -338,32 +349,50 @@ struct OfflineReplay::Impl
     return waited;
   }
 
-  /// Sleeps until the entry with this stamp is due. `prev` is the stamp of the
-  /// previous entry, if any: re-anchoring (first entry, speed change, resume)
-  /// keeps the time gap from it.
-  void pace(
+  /// Waits until the entry with this stamp is due, in short sleeps so that a
+  /// stop, a pause or a speed change takes effect meanwhile. `prev` is the stamp
+  /// of the previous entry, if any: re-anchoring (first entry, speed change,
+  /// resume) keeps the time gap from it. Returns false if a stop was requested.
+  bool pace(
       const mrpt::Clock::time_point& stamp, const std::optional<mrpt::Clock::time_point>& prev,
       bool resumed)
   {
-    const double speed = max_speed;
-    if (speed <= 0)
+    // Longest single sleep [s]:
+    constexpr double kMaxSleep = 0.2;
+
+    for (;;)
     {
-      anchored = false;
-      return;
-    }
-    const double now = opts.pacing_now();
-    if (!anchored || resumed || speed != anchor_speed)
-    {
-      anchored     = true;
-      anchor_wall  = now;
-      anchor_speed = speed;
-      anchor_stamp = prev.value_or(stamp);
-    }
-    const double due =
-        anchor_wall + std::chrono::duration<double>(stamp - anchor_stamp).count() / speed;
-    if (due > now)
-    {
-      opts.pacing_sleep(due - now);
+      if (stop_requested)
+      {
+        return false;
+      }
+      if (wait_while_paused())
+      {
+        resumed = true;
+        continue;
+      }
+      const double speed = max_speed;
+      if (speed <= 0)
+      {
+        anchored = false;
+        return true;
+      }
+      const double now = opts.pacing_now();
+      if (!anchored || resumed || speed != anchor_speed)
+      {
+        anchored     = true;
+        anchor_wall  = now;
+        anchor_speed = speed;
+        anchor_stamp = prev.value_or(stamp);
+        resumed      = false;
+      }
+      const double due =
+          anchor_wall + std::chrono::duration<double>(stamp - anchor_stamp).count() / speed;
+      if (due <= now)
+      {
+        return true;
+      }
+      opts.pacing_sleep(std::min(due - now, kMaxSleep));
     }
   }
 };
@@ -420,16 +449,29 @@ OfflineReplay::Stats OfflineReplay::stats() const
 void OfflineReplay::wait_until_idle() const
 {
   auto& d = *impl_;
-  for (;;)
+  // A provider polled as idle may get work from one polled later, which then
+  // becomes idle itself. With work flowing one way only, N passes in a row
+  // that find all N providers idle rule that out, in any registration order.
+  const size_t passesNeeded = std::max<size_t>(1, d.providers.size());
+  size_t       idlePasses   = 0;
+  while (idlePasses < passesNeeded)
   {
-    const bool anyBusy = std::any_of(
-        d.providers.begin(), d.providers.end(),
-        [](const BusyStatusProvider* p) { return p->isBusy(); });
-    if (!anyBusy || d.stop_requested)
+    if (d.stop_requested)
     {
       return;
     }
-    std::this_thread::sleep_for(d.opts.busy_poll_period);
+    const bool anyBusy = std::any_of(
+        d.providers.begin(), d.providers.end(),
+        [](const BusyStatusProvider* p) { return p->isBusy(); });
+    if (anyBusy)
+    {
+      idlePasses = 0;
+      std::this_thread::sleep_for(d.opts.busy_poll_period);
+    }
+    else
+    {
+      idlePasses++;
+    }
   }
 }
 
@@ -451,6 +493,14 @@ void OfflineReplay::run()
       d.running         = false;
     }
   } onExit{d, tStart};
+
+  d.stats_entries      = 0;
+  d.stats_observations = 0;
+
+  if (d.stop_requested)
+  {
+    return;  // without touching the sources
+  }
 
   // The ranges, clamped to the current dataset sizes:
   std::vector<SourceRange> ranges     = d.sources;
@@ -496,8 +546,15 @@ void OfflineReplay::run()
     {
       break;
     }
-    d.pace(rs.stamp, prevStamp, resumed);
-    prevStamp = rs.stamp;
+    // Entries before the first stamp of their source are not paced:
+    if (e->stamped)
+    {
+      if (!d.pace(rs.stamp, prevStamp, resumed))
+      {
+        break;
+      }
+      prevStamp = rs.stamp;
+    }
 
     if (on_entry)
     {
@@ -557,10 +614,20 @@ void OfflineReplay::run()
   }
   else
   {
-    for (auto* p : d.providers)
+    // A provider flushed early may get input from one flushed later, so the
+    // round is repeated, once per provider: with work flowing one way only, the
+    // last round finds nothing left, in any registration order.
+    for (size_t round = 0; round < d.providers.size(); round++)
     {
-      p->onEndOfInput();
-      wait_until_idle();
+      for (auto* p : d.providers)
+      {
+        if (d.stop_requested)
+        {
+          return;
+        }
+        p->onEndOfInput();
+        wait_until_idle();
+      }
     }
   }
 }
