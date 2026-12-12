@@ -311,6 +311,8 @@ until then).
   a dataset end in timed playback). A replay error makes `mola-cli` exit 1
   (`offlineReplayFailed()`). `FilterBase` is a `BusyStatusProvider` (one FIFO
   worker thread; pending observations counted by tokens owned by the tasks).
+  User docs: `module-mola-launcher.rst` (`mola_cli_offline_replay`: examples,
+  supported sources, exit codes).
 
 ### `mola_bridge_ros2` — ROS 2 Integration
 - Consumes ROS 2 sensor topics as MOLA `RawDataSource`
@@ -926,7 +928,8 @@ sibling checkouts).
 
 **Generated pages**: `docs/generate_dataset_pages.py` builds one page per public
 dataset at doc-build time by parsing `mola_lidar_odometry`'s per-dataset shell
-profiles and their wrapper scripts (invocation for GUI and offline CLI, every
+profiles and their wrapper scripts (invocation for GUI and offline CLI, plus GUI
+with `--offline-replay` for the profiles that have both, every
 published setting with the comment that justifies it, the launch file and
 pipeline it selects). They are **not committed** -- edit the profile, not a page.
 `.github/workflows/check-docs.yml` reconstructs the sibling-repo layout, runs the

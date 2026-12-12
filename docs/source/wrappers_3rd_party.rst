@@ -237,7 +237,10 @@ It provides two entry points:
 
 - ``mola::DlioOdometry``, an online module loadable from a ``mola-cli`` launch
   YAML (``type: mola::DlioOdometry``), which publishes localization and submap
-  updates so the MOLA GUI draws the trajectory and the growing map live.
+  updates so the MOLA GUI draws the trajectory and the growing map live. Built
+  against MOLA newer than 3.8.0, it also works with ``mola-cli --offline-replay``
+  (see :ref:`mola_cli_offline_replay`), which waits for each scan instead of
+  dropping it.
 - ``mola-dlio-cli``, an offline tool that waits for each observation to finish
   before feeding the next, so no scan is ever dropped. This is the one to use
   for comparisons: see :ref:`gui_vs_cli`.
@@ -347,7 +350,8 @@ without the camera colorization.
 It provides:
 
 - ``mola::EllipseLioOdometry``, an online module loadable from a ``mola-cli``
-  launch YAML.
+  launch YAML. Built against MOLA newer than 3.8.0, it also works with
+  ``mola-cli --offline-replay`` (see :ref:`mola_cli_offline_replay`).
 - ``mola-ellipse-lio-cli``, an offline, loss-free CLI over ROS 2 bags and
   rawlogs. ``--synthetic-imu`` feeds a stationary IMU to run LiDAR-only
   datasets.

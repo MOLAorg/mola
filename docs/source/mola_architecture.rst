@@ -94,10 +94,11 @@ Hence, when writing a module:
 Offline replay: writing modules that can run offline
 ------------------------------------------------------
 
-The offline command-line tools (e.g. ``mola-lidar-odometry-cli``) do not run a
-MOLA system in real time: they replay a dataset as fast as the modules allow,
-without dropping any input, so that two runs over the same data give the same
-result. They all use the same driver, ``mola::OfflineReplay``
+The offline command-line tools (e.g. ``mola-lidar-odometry-cli``,
+``mola-dlio-cli`` or ``mola-lidar-odometry-cli-kiss``) do not run a MOLA system
+in real time: they replay a dataset as fast as the modules allow, without
+dropping any input, so that two runs over the same data give the same result.
+They all use the same driver, ``mola::OfflineReplay``
 (``mola_kernel/utils/OfflineReplay.h``), which, for each dataset entry:
 
 1. delivers its observations to each consumer (``mola::RawDataConsumer``), consumer by
@@ -113,8 +114,9 @@ the same way, see :ref:`mola_cli_offline_replay`.
 
 A module whose ``onNewObservation()`` only returns once the input has been fully
 processed needs nothing else. A module that queues its input to its own threads
-implements the optional mix-in ``mola::BusyStatusProvider``
-(``mola_kernel/interfaces/BusyStatusProvider.h``) and follows these rules:
+(or leaves it for its ``spinOnce()``) implements the optional mix-in
+``mola::BusyStatusProvider`` (``mola_kernel/interfaces/BusyStatusProvider.h``)
+and follows these rules:
 
 - Never block inside ``onNewObservation()`` waiting for input that has not arrived
   yet: hold it back and retry when more input comes. The driver waits for the
@@ -139,6 +141,12 @@ implements the optional mix-in ``mola::BusyStatusProvider``
         bool isBusy() const override;   // queued or running work, not held-back input
         void onEndOfInput() override;   // process what is held back
     };
+
+Modules that implement it already: ``mola::LidarOdometry``, ``mola::DlioOdometry``,
+``mola::EllipseLioOdometry``, and every filter (``mola::FilterBase``, which filters one
+observation at a time on a worker thread). To build against MOLA 3.8.0 or older too,
+which lack this interface, check for its header with
+``__has_include(<mola_kernel/interfaces/BusyStatusProvider.h>)``.
 
 Using the driver from a program:
 

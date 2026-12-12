@@ -70,6 +70,10 @@ or from the :ref:`UI controls <mola_lo_gui_common_parts>` in the ``mola_lidar_od
             .. note::
                 Remember changing ``MOLA_LIDAR_TOPIC`` to your actual raw (unfiltered) LiDAR topic (``sensor_msgs/PointCloud2``).
 
+            .. tip::
+                Append ``--offline-replay`` so that, as with the CLI, no scan is dropped while
+                building the map: see :ref:`mola_cli_offline_replay`.
+
         .. tab-item:: From a rosbag2 (CLI)
           :selected:
 

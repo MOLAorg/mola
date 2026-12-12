@@ -449,7 +449,8 @@ the bag directly is faster and more reproducible than replaying it into the
 live node. Two wrappers take the same environment variables:
 
 - ``mola-lo-gui-rosbag2``: replay with the MolaViz GUI, to watch and control
-  the run.
+  the run. Add ``--offline-replay`` after the bag path to process every scan,
+  in order, as the CLI does (see :ref:`mola_cli_offline_replay`).
 - ``mola-lo-cli-rosbag2``: no GUI, as fast as the CPU allows. Arguments after
   the bag path go to ``mola-lidar-odometry-cli`` (run it with ``--help`` for all
   output options).

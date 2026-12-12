@@ -89,6 +89,15 @@ drops scans under real-time pacing and is not reproducible. This matters more
 than it sounds and is worth reading :ref:`gui_vs_cli` before you publish a
 number.
 
+With MOLA and mola_lidar_odometry newer than 3.8.0, the GUI can also wait for
+the odometry instead of dropping scans, which makes its runs reproducible: add
+``--offline-replay`` (see :ref:`mola_cli_offline_replay`).
+
+.. code-block:: bash
+
+   MOLA_LIDAR_TOPIC=/your/points \
+     mola-lo-gui-rosbag2 /path/to/your_bag.mcap --offline-replay
+
 
 4. Which pipeline?
 -------------------
