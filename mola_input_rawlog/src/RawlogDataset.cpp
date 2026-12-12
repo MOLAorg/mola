@@ -31,6 +31,8 @@
 #include <mrpt/obs/CSensoryFrame.h>
 #include <mrpt/system/filesystem.h>
 
+#include <algorithm>
+
 using namespace mola;
 
 // arguments: class_name, parent_class, class namespace
@@ -359,10 +361,22 @@ mrpt::obs::CSensoryFrame::Ptr RawlogDataset::datasetGetObservations(size_t times
       // odometry actions: ignore
     }
 
-  // Enqueue for auto unload in the future (see autoUnloadOldEntries()):
+  // Remember the entry, to unload its observations later. An entry read again
+  // becomes the most recent one, so what it returns now is not unloaded early:
   std::vector<mrpt::obs::CObservation::Ptr> entryObs(sfRet->begin(), sfRet->end());
-  random_access_read_obs_ += entryObs.size();
-  random_access_read_.push_back(std::move(entryObs));
+  if (!entryObs.empty())
+  {
+    const auto it = std::find_if(
+        random_access_read_.begin(), random_access_read_.end(),
+        [timestep](const ReadEntry& e) { return e.index == timestep; });
+    if (it != random_access_read_.end())
+    {
+      random_access_read_obs_ -= it->obs.size();
+      random_access_read_.erase(it);
+    }
+    random_access_read_obs_ += entryObs.size();
+    random_access_read_.push_back({timestep, std::move(entryObs)});
+  }
 
   // Unload the oldest entries read, once there are too many observations, but
   // never the last MIN_LOADED_ENTRIES entries, however many observations they
@@ -370,14 +384,14 @@ mrpt::obs::CSensoryFrame::Ptr RawlogDataset::datasetGetObservations(size_t times
   while (random_access_read_obs_ > MAX_UNLOAD_LEN &&
          random_access_read_.size() > MIN_LOADED_ENTRIES)
   {
-    for (const auto& o : random_access_read_.front())
+    for (const auto& o : random_access_read_.front().obs)
     {
       if (o)
       {
         o->unload();
       }
     }
-    random_access_read_obs_ -= random_access_read_.front().size();
+    random_access_read_obs_ -= random_access_read_.front().obs.size();
     random_access_read_.pop_front();
   }
 

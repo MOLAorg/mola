@@ -138,9 +138,15 @@ class RawlogDataset : public RawDataSourceBase, public OfflineDatasetSource, pub
 
   mutable std::multimap<mrpt::Clock::time_point, mrpt::obs::CObservation::Ptr> unload_queue_;
 
-  /// Random access (datasetGetObservations()): the observations of each entry
-  /// read, oldest entry first, to unload() them once they are old enough.
-  mutable std::deque<std::vector<mrpt::obs::CObservation::Ptr>> random_access_read_;
+  /// Random access (datasetGetObservations()): an entry read and its
+  /// observations, to unload() them once the entry is old enough.
+  struct ReadEntry
+  {
+    timestep_t                                index = 0;
+    std::vector<mrpt::obs::CObservation::Ptr> obs;
+  };
+  /// Entries read with observations, least recently read first.
+  mutable std::deque<ReadEntry> random_access_read_;
   mutable size_t random_access_read_obs_ = 0;  ///< Observations in random_access_read_
 
   mutable timestep_t    last_used_tim_index_ = 0;

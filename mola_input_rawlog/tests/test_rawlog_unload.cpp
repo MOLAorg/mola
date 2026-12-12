@@ -13,7 +13,8 @@
 /**
  * @file   test_rawlog_unload.cpp
  * @brief  Random access to a rawlog unloads old observations, but never those
- *         of the last entries read, however many observations they hold.
+ *         of the last entries read, however many observations they hold, nor
+ *         those of an entry read again.
  */
 
 #include <mola_input_rawlog/RawlogDataset.h>
@@ -83,27 +84,51 @@ std::string write_test_rawlog(const std::string& dir)
   ASSERT_(rawlog.saveToRawLogFile(file));
   return file;
 }
+
+std::shared_ptr<mola::RawlogDataset> open_dataset(const std::string& file)
+{
+  auto ds = std::make_shared<mola::RawlogDataset>();
+  ds->setMinLoggingLevel(mrpt::system::LVL_WARN);
+  ds->initialize(mola::Yaml::FromText(
+      mrpt::format("params:\n  rawlog_filename: '%s'\n  read_all_first: true\n", file.c_str())));
+  ASSERT_EQUAL_(ds->datasetSize(), 3 + NUM_SMALL_ENTRIES);
+  return ds;
+}
+
+mrpt::obs::CObservationPointCloud::Ptr loaded_cloud(const mola::RawlogDataset& ds)
+{
+  const auto pc =
+      ds.datasetGetObservations(0)->getObservationByClass<mrpt::obs::CObservationPointCloud>();
+  ASSERT_(pc);
+  pc->load();
+  ASSERT_(pc->pointcloud);
+  return pc;
+}
+
+// Removes the test files, also on failure.
+struct TempFiles
+{
+  const std::string base = mrpt::system::getTempFileName();
+  const std::string dir  = base + "_rawlog_unload";
+
+  ~TempFiles()
+  {
+    mrpt::system::deleteFilesInDirectory(dir, true);
+    mrpt::system::deleteFile(base);
+  }
+};
 }  // namespace
 
 int main()
 {
   try
   {
-    const auto dir = mrpt::system::getTempFileName() + "_rawlog_unload";
-    ASSERT_(mrpt::system::createDirectory(dir));
-    const auto file = write_test_rawlog(dir);
+    const TempFiles tmp;
+    ASSERT_(mrpt::system::createDirectory(tmp.dir));
+    const auto file = write_test_rawlog(tmp.dir);
 
-    auto ds = std::make_shared<mola::RawlogDataset>();
-    ds->setMinLoggingLevel(mrpt::system::LVL_WARN);
-    ds->initialize(mola::Yaml::FromText(
-        mrpt::format("params:\n  rawlog_filename: '%s'\n  read_all_first: true\n", file.c_str())));
-    ASSERT_EQUAL_(ds->datasetSize(), 3 + NUM_SMALL_ENTRIES);
-
-    const auto sf0 = ds->datasetGetObservations(0);
-    const auto pc  = sf0->getObservationByClass<mrpt::obs::CObservationPointCloud>();
-    ASSERT_(pc);
-    pc->load();
-    ASSERT_(pc->pointcloud);
+    const auto ds = open_dataset(file);
+    const auto pc = loaded_cloud(*ds);
 
     // Over 1000 more observations, in two entries: the cloud stays loaded.
     ds->datasetGetObservations(1);
@@ -117,7 +142,17 @@ int main()
     }
     ASSERT_(!pc->pointcloud);
 
-    mrpt::system::deleteFilesInDirectory(dir, true);
+    // An entry read again counts as just read: after the 64 entries that are
+    // always kept loaded, reading the first one again keeps its cloud.
+    const auto ds2 = open_dataset(file);
+    const auto pc2 = loaded_cloud(*ds2);
+    for (size_t i = 1; i < 64; i++)
+    {
+      ds2->datasetGetObservations(i);
+    }
+    ds2->datasetGetObservations(0);
+    ASSERT_(pc2->pointcloud);
+
     std::cout << "All tests passed.\n";
     return 0;
   }

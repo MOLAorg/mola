@@ -100,6 +100,8 @@ class OfflineReplay
   struct Options
   {
     /// Entries read ahead of the delivery. 0: read on the calling thread.
+    /// Keep it well below the number of recent entries a source keeps loaded
+    /// (mola::RawlogDataset: the last 64 read).
     size_t read_ahead_depth = 16;
 
     /// Pacing: 0 = as fast as possible; otherwise, a speed cap as a multiple
