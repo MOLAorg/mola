@@ -19,13 +19,14 @@ a slightly different trajectory, which is worse.
      - ``mola-cli`` with the 3D GUI
      - ``mola-lidar-odometry-cli``, no window
    * - Pacing
-     - Real time, as if the sensor were live
+     - Real time, as if the sensor were live (with ``--offline-replay``: up to
+       the playback rate, waiting for each scan)
      - As fast as the machine allows
    * - Drops scans under load
-     - **Yes**
+     - **Yes** (no, with ``--offline-replay``)
      - No
    * - Reproducible run to run
-     - **No**
+     - **No** (yes, with ``--offline-replay``, see below)
      - Yes, with the precautions below
    * - Use it for
      - Looking at your data, sanity checks, demos
@@ -37,8 +38,8 @@ Use the GUI to *see* what is happening. Use the CLI to *measure* anything.
 Why the GUI is not reproducible
 --------------------------------
 
-The GUI paces playback against the wall clock, exactly as a live sensor
-would. When a scan takes longer to process than the sensor period, the
+By default, the GUI paces playback against the wall clock, exactly as a live
+sensor would. When a scan takes longer to process than the sensor period, the
 pipeline keeps the freshest scan and drops the stale one, because that is the
 correct behavior for a robot that has to keep up with reality.
 
@@ -50,6 +51,37 @@ what else your machine was doing at the time.
 This is not a small correction. On one sequence, the difference between
 real-time-paced and batch processing moved absolute pose error by several
 times.
+
+
+Lossless replay in the GUI: ``--offline-replay``
+-------------------------------------------------
+
+``mola-cli`` can also replay a dataset the way the offline CLI does (see
+:ref:`mola_cli_offline_replay`): each dataset entry is delivered in order, once
+the modules that report their work in progress, such as the LiDAR odometry,
+are done with the previous one. No scan is dropped and, with the defaults
+below, the result does not depend on timing. Pass ``--offline-replay`` to any ``mola-lo-gui-*`` dataset
+wrapper, or set ``MOLA_OFFLINE_REPLAY=true``:
+
+.. code-block:: bash
+
+   mola-lo-gui-kitti 00 --offline-replay
+
+The wrappers then apply the offline CLI's defaults listed below (an exported
+value still overrides them), so the trajectory is the same as that of the
+matching ``mola-lo-cli-*`` wrapper, as long as each dataset entry carries at
+most one LiDAR, IMU, GNSS or odometry observation, as in rosbags. For entries
+grouping several, the offline CLI passes the odometry only the first, LiDAR
+first, while ``mola-cli`` delivers them all. The
+GUI's playback rate (x1.0 by default) becomes a speed limit: the replay never
+runs faster, and it waits instead of dropping scans when processing is slower.
+To run as fast as possible, start it with ``MOLA_TIME_WARP=0``. Pause works;
+seeking does not.
+
+It does not work with ``mola-lo-gui-ouster`` and ``mola-lo-gui-ouster-rev8``,
+not even on a PCAP or OSF recording: their input is not an offline dataset
+source, so ``mola-cli`` stops at startup with an error. This needs MOLA and
+mola_lidar_odometry releases newer than 3.8.0.
 
 
 Making a CLI run bit-identical
