@@ -63,6 +63,11 @@ class TestObs : public mrpt::obs::CObservationComment
  protected:
   void load_impl() const override
   {
+    // Like an external file that is missing:
+    if (sensorLabel.rfind("bad", 0) == 0)
+    {
+      THROW_EXCEPTION("Simulated load error");
+    }
     std::lock_guard<std::mutex> lck(mtx);
     loaded_by = std::this_thread::get_id();
     loads++;
@@ -90,7 +95,11 @@ class FakeSource : public mola::OfflineDatasetSource
     }
   }
 
-  size_t datasetSize() const override { return frames_.size(); }
+  size_t datasetSize() const override
+  {
+    size_calls_++;
+    return frames_.size();
+  }
 
   mrpt::obs::CSensoryFrame::Ptr datasetGetObservations(size_t i) const override
   {
@@ -115,6 +124,7 @@ class FakeSource : public mola::OfflineDatasetSource
   std::vector<std::shared_ptr<TestObs>>      obs_;
   std::vector<mrpt::obs::CSensoryFrame::Ptr> frames_;
   mutable std::atomic<size_t>                reads_{0};
+  mutable std::atomic<size_t>                size_calls_{0};
   std::optional<size_t>                      throw_at_;
   mutable std::mutex                         mtx_;
   mutable std::set<std::thread::id>          read_threads_;
@@ -618,7 +628,8 @@ void test_no_deadlock_parking()
 
 void test_end_of_input()
 {
-  // Default: every provider in registration order, waiting after each.
+  // Default: every provider in registration order, waiting after each, in as
+  // many rounds as providers (here 2; the repeated one is ignored).
   {
     Recorder r;
     auto     src =
@@ -631,8 +642,8 @@ void test_end_of_input()
     replay.add_consumer(&p1);
     replay.add_busy_provider(&p2);  // repeated: ignored
     run_with_timeout([&]() { replay.run(); });
-    ASSERT_EQUAL_(p1.end_of_input_calls, 1);
-    ASSERT_EQUAL_(p2.end_of_input_calls, 1);
+    ASSERT_EQUAL_(p1.end_of_input_calls, 2);
+    ASSERT_EQUAL_(p2.end_of_input_calls, 2);
     ASSERT_(!p1.isBusy() && !p2.isBusy());
     // P2's last scan was fully processed before P1 got its end of input:
     const auto log      = r.get();
@@ -687,14 +698,33 @@ void test_stop()
     replay.add_source(src);
     replay.add_consumer(&a);
     replay.add_consumer(&p);
+    // The stop comes from another thread, after the first delivery:
+    std::atomic_bool firstDelivered{false};
+    std::atomic_bool stopRequested{false};
+    replay.after_step = [&](const mola::ReplayStep& s)
+    {
+      if (s.step == 0)
+      {
+        firstDelivered = true;
+        while (!stopRequested)
+        {
+          std::this_thread::sleep_for(1ms);
+        }
+      }
+      return true;
+    };
     run_with_timeout(
         [&]()
         {
           std::thread t(
               [&]()
               {
-                std::this_thread::sleep_for(50ms);
+                while (!firstDelivered)
+                {
+                  std::this_thread::sleep_for(1ms);
+                }
                 replay.request_stop();
+                stopRequested = true;
               });
           replay.run();
           t.join();
@@ -706,7 +736,7 @@ void test_stop()
     std::this_thread::sleep_for(20ms);
     ASSERT_EQUAL_(src->reads_.load(), reads);
   }
-  // A stop requested before run():
+  // A stop requested before run(): the sources are not even asked their size.
   {
     auto                src = std::make_shared<FakeSource>(simple_entries(10));
     mola::OfflineReplay replay;
@@ -714,6 +744,46 @@ void test_stop()
     replay.request_stop();
     replay.run();
     ASSERT_EQUAL_(replay.stats().entries, 0UL);
+    std::this_thread::sleep_for(20ms);
+    ASSERT_EQUAL_(src->size_calls_.load(), 0UL);
+    ASSERT_EQUAL_(src->reads_.load(), 0UL);
+  }
+  // A stop during the end of input: no further onEndOfInput() calls.
+  {
+    struct StopOnEnd : public mola::BusyStatusProvider
+    {
+      mola::OfflineReplay* replay = nullptr;
+      int                  calls  = 0;
+      bool                 isBusy() const override { return false; }
+      void                 onEndOfInput() override
+      {
+        calls++;
+        if (replay)
+        {
+          replay->request_stop();
+        }
+      }
+    };
+    auto                src = std::make_shared<FakeSource>(simple_entries(3));
+    mola::OfflineReplay replay;
+    StopOnEnd           first;
+    StopOnEnd           second;
+    first.replay = &replay;
+    replay.add_source(src);
+    replay.add_busy_provider(&first);
+    replay.add_busy_provider(&second);
+    run_with_timeout([&]() { replay.run(); });
+    ASSERT_EQUAL_(first.calls, 1);
+    ASSERT_EQUAL_(second.calls, 0);
+  }
+  // Stats are those of the last run:
+  {
+    auto                src = std::make_shared<FakeSource>(simple_entries(5));
+    mola::OfflineReplay replay;
+    replay.add_source(src);
+    replay.run();
+    replay.run();
+    ASSERT_EQUAL_(replay.stats().entries, 5UL);
   }
 }
 
@@ -803,6 +873,52 @@ void test_pacing()
   t      = run_paced(0.0, sleeps);
   ASSERT_EQUAL_(sleeps, 0UL);
   ASSERT_NEAR_(t[3], 0.003, 1e-9);
+
+  // Entries before the first stamp are not paced, and do not become the origin:
+  {
+    double                       fakeNow = 100.0;
+    mola::OfflineReplay::Options opts;
+    opts.max_speed    = 1.0;
+    opts.pacing_now   = [&]() { return fakeNow; };
+    opts.pacing_sleep = [&](double dt) { fakeNow += dt; };
+    mola::OfflineReplay replay(opts);
+    replay.add_source(
+        std::make_shared<FakeSource>(std::vector<EntrySpec>{{}, {{0.0, "a"}}, {{0.1, "b"}}}));
+    std::vector<double> times;
+    replay.on_entry = [&](const mola::ReplayStep&) { times.push_back(fakeNow - 100.0); };
+    replay.run();
+    ASSERT_EQUAL_(times.size(), 3UL);
+    ASSERT_NEAR_(times[1], 0.0, 1e-9);
+    ASSERT_NEAR_(times[2], 0.1, 1e-6);
+  }
+
+  // A long wait is made of short sleeps, and a stop ends it:
+  {
+    double                       fakeNow = 100.0;
+    mola::OfflineReplay*         running = nullptr;
+    size_t                       nSleeps = 0;
+    mola::OfflineReplay::Options opts;
+    opts.max_speed    = 1.0;
+    opts.pacing_now   = [&]() { return fakeNow; };
+    opts.pacing_sleep = [&](double dt)
+    {
+      ASSERT_(dt <= 0.2 + 1e-9);
+      fakeNow += dt;
+      if (++nSleeps == 3)
+      {
+        running->request_stop();
+      }
+    };
+    mola::OfflineReplay replay(opts);
+    running = &replay;
+    replay.add_source(
+        std::make_shared<FakeSource>(std::vector<EntrySpec>{{{0.0, "a"}}, {{60.0, "b"}}}));
+    size_t delivered = 0;
+    replay.on_entry  = [&](const mola::ReplayStep&) { delivered++; };
+    replay.run();
+    ASSERT_EQUAL_(delivered, 1UL);
+    ASSERT_EQUAL_(nSleeps, 3UL);
+  }
 }
 
 void test_pause()
@@ -881,6 +997,94 @@ void test_exceptions()
   }
 }
 
+// Work handed from one provider to another registered BEFORE it: the idle
+// check and the end of input must not depend on the registration order.
+void test_handoff_order()
+{
+  // Downstream: busy for a few polls once it gets work.
+  struct Downstream : public mola::BusyStatusProvider
+  {
+    mutable std::atomic<int> busy_polls{0};
+    int                      parked        = 0;
+    int                      processed     = 0;
+    int                      end_of_inputs = 0;
+    bool                     isBusy() const override
+    {
+      if (busy_polls > 0)
+      {
+        busy_polls--;
+        return true;
+      }
+      return false;
+    }
+    void onEndOfInput() override
+    {
+      end_of_inputs++;
+      processed += std::exchange(parked, 0);
+    }
+  };
+  // Upstream: hands its work over right when it is polled (the worst moment:
+  // after the downstream module was polled idle), and holds one input back
+  // until the end of input, which it then passes on (parked downstream).
+  struct Upstream : public mola::BusyStatusProvider
+  {
+    Downstream*  down = nullptr;
+    mutable bool work = true;
+    bool         held = true;
+    bool         isBusy() const override
+    {
+      if (work)
+      {
+        work             = false;
+        down->busy_polls = 3;
+      }
+      return false;
+    }
+    void onEndOfInput() override
+    {
+      if (held)
+      {
+        held = false;
+        down->parked++;
+      }
+    }
+  };
+
+  Downstream down;
+  Upstream   up;
+  up.down = &down;
+  mola::OfflineReplay replay;
+  replay.add_busy_provider(&down);  // downstream first
+  replay.add_busy_provider(&up);
+  replay.wait_until_idle();
+  ASSERT_EQUAL_(down.busy_polls.load(), 0);  // its work was waited for
+
+  replay.add_source(std::make_shared<FakeSource>(simple_entries(2)));
+  run_with_timeout([&]() { replay.run(); });
+  ASSERT_EQUAL_(down.parked, 0);  // flushed in a later round
+  ASSERT_EQUAL_(down.processed, 1);
+  ASSERT_EQUAL_(down.end_of_inputs, 2);
+}
+
+// An observation that cannot be loaded does not stop the replay: it is
+// delivered unloaded, and only a consumer using it would see the error.
+void test_load_errors()
+{
+  Recorder r;
+  auto     src = std::make_shared<FakeSource>(
+      std::vector<EntrySpec>{{{0.0, "a"}, {0.0, "bad_image"}}, {{0.1, "b"}}});
+  SyncConsumer        c("C", r);
+  mola::OfflineReplay replay;
+  replay.add_source(src);
+  replay.add_consumer(
+      &c, mola::select_first_of_classes({CLASS_ID(mrpt::obs::CObservationComment)}));
+  run_with_timeout([&]() { replay.run(); });
+  ASSERT_EQUAL_(replay.stats().entries, 2UL);
+  ASSERT_EQUAL_(src->obs_.at(0)->loads, 1);
+  ASSERT_EQUAL_(src->obs_.at(1)->loads, 0);
+  ASSERT_EQUAL_(src->obs_.at(2)->loads, 1);
+}
+
 void test_determinism()
 {
   const auto run_once = []()
@@ -938,6 +1142,8 @@ int main()
     test_pacing();
     test_pause();
     test_exceptions();
+    test_handoff_order();
+    test_load_errors();
     test_determinism();
     std::cout << "All tests passed.\n";
     return 0;

@@ -42,7 +42,9 @@ namespace mola
  *   does not count.
  * - **R3** onEndOfInput(): no more input will come; release and process
  *   everything held back. It may return before that work ends: the caller then
- *   waits for isBusy() to become false.
+ *   waits for isBusy() to become false. It may be called more than once (input
+ *   can still arrive from another module flushed later): each call processes
+ *   what is held back at that moment.
  * - **R4** Results must depend only on the input sequence: no wall-clock
  *   decisions (timeouts, rates) in the processing path.
  * - **R5** A module whose `onNewObservation()` returns only once the input is
@@ -74,7 +76,8 @@ class BusyStatusProvider
 
   /** No more input will arrive: release and process anything held back.
    *  May return before that work finishes (callers then wait for
-   *  isBusy() == false). Default: nothing is ever held back. */
+   *  isBusy() == false), and may be called more than once. Default: nothing is
+   *  ever held back. */
   virtual void onEndOfInput() {}
 };
 

@@ -42,7 +42,10 @@ class OfflineDatasetSource
   /** Number of different time steps available to call getObservations() */
   virtual size_t datasetSize() const = 0;
 
-  /** Returns the set of observations available for the given time step. */
+  /** Returns the set of observations available for the given time step.
+   *  The returned frame must keep its contents after later calls (e.g. never
+   *  reuse one frame object for several time steps): callers such as
+   *  mola::OfflineReplay read some steps ahead of their use. */
   virtual mrpt::obs::CSensoryFrame::Ptr datasetGetObservations(size_t timestep) const = 0;
 
   /** Returns true if a groundtruth is available

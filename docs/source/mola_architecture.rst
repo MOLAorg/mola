@@ -123,7 +123,8 @@ implements the optional mix-in ``mola::BusyStatusProvider``
   not count.
 - ``onEndOfInput()``: no more input will come; process everything held back. It
   may return before that work finishes: the driver then waits for ``isBusy()``
-  to become false.
+  to become false. It may be called more than once, since a module flushed
+  later can still send it input: each call processes what is held back then.
 - Results must depend only on the input sequence: no wall-clock decisions
   (timeouts, rates) in the processing path.
 
@@ -132,7 +133,7 @@ implements the optional mix-in ``mola::BusyStatusProvider``
     class MyFrontEnd : public mola::FrontEndBase, public mola::BusyStatusProvider
     {
        public:
-        void onNewObservation(const CObservation::ConstPtr& o) override;  // queues work
+        void onNewObservation(const mrpt::obs::CObservation::ConstPtr& o) override;  // queues work
         bool isBusy() const override;   // queued or running work, not held-back input
         void onEndOfInput() override;   // process what is held back
     };

@@ -48,9 +48,13 @@ struct ReplayStep
   /// Index of the entry within its source.
   size_t entry_index = 0;
   /// Entry stamp used for merging and pacing: the earliest observation stamp
-  /// in the frame (for an empty frame, the previous stamp of its source).
+  /// in the frame (for an entry without stamps, the previous stamp of its
+  /// source; entries before the first stamp of their source get a default
+  /// stamp and are not paced).
   mrpt::Clock::time_point stamp;
-  /// The observations of the entry, already loaded (never null).
+  /// The observations of the entry, already loaded (never null). An
+  /// observation whose load() failed is delivered unloaded, so that only the
+  /// consumers using it get the error, from their own load() call.
   mrpt::obs::CSensoryFrame::Ptr frame;
 };
 
@@ -64,7 +68,9 @@ struct ReplayStep
  *     from the entry (default: every observation, in frame order);
  *  3. it waits until every busy provider (BusyStatusProvider) reports
  *     `isBusy() == false`: consumers implementing that interface are found
- *     automatically, others can be added with add_busy_provider();
+ *     automatically, others can be added with add_busy_provider(). Providers
+ *     may hand work to each other, in any registration order, as long as work
+ *     flows one way (no cycles);
  *  4. `after_step` (optional hook), which may end the input there.
  *
  * Entries are read (and their lazy-load observations loaded) ahead of the
@@ -75,7 +81,8 @@ struct ReplayStep
  *
  * At the end of the input, `on_end_of_input` runs (default: for each busy
  * provider in registration order, `onEndOfInput()` and wait until all of them
- * are idle).
+ * are idle; repeated once per provider, so that input released by a provider
+ * flushed later is flushed too).
  *
  * The consumers must follow the contract documented in BusyStatusProvider.
  * The driver does not build datasets, pick observations (selectors do), write
@@ -96,7 +103,8 @@ class OfflineReplay
     size_t read_ahead_depth = 16;
 
     /// Pacing: 0 = as fast as possible; otherwise, a speed cap as a multiple
-    /// of real time (1 = real time), from the entry stamps.
+    /// of real time (1 = real time), from the entry stamps. The waits are
+    /// short sleeps, so stop, pause and speed changes take effect meanwhile.
     double max_speed = 0;
 
     /// Polling period of the busy providers (and of the pause state).
@@ -110,9 +118,9 @@ class OfflineReplay
 
   struct Stats
   {
-    size_t entries      = 0;  ///< Entries delivered
+    size_t entries      = 0;  ///< Entries delivered (by the last run())
     size_t observations = 0;  ///< Calls to RawDataConsumer::onNewObservation()
-    double wall_time    = 0;  ///< Duration of run() [s]
+    double wall_time    = 0;  ///< Duration of the last run() [s]
   };
 
   OfflineReplay();
@@ -151,7 +159,8 @@ class OfflineReplay
   std::function<bool(const ReplayStep&)> after_step;
 
   /// Replaces the default end-of-input behavior: for each busy provider, in
-  /// registration order, onEndOfInput() and then wait_until_idle().
+  /// registration order, onEndOfInput() and then wait_until_idle(), as many
+  /// rounds as providers.
   std::function<void()> on_end_of_input;
   /// @}
 
@@ -161,10 +170,11 @@ class OfflineReplay
    *  is propagated once the read-ahead thread has stopped. */
   void run();
 
-  /** Aborts run() as soon as possible: before the next entry, or while paused
-   *  or waiting for busy providers, without the end-of-input processing. A stop
-   *  requested before run() makes it return at once. Async-signal-safe: it only
-   *  sets an atomic flag. */
+  /** Aborts run() as soon as possible: before the next entry, or while paused,
+   *  pacing or waiting for busy providers, without the end-of-input processing
+   *  (or in the middle of it, before the next onEndOfInput() call). A stop
+   *  requested before run() makes it return at once, without touching the
+   *  sources. Async-signal-safe: it only sets an atomic flag. */
   void request_stop();
 
   /** While paused, run() delivers nothing. Thread-safe. */
@@ -174,8 +184,9 @@ class OfflineReplay
   /** Changes Options::max_speed. Thread-safe. */
   void set_max_speed(double speed);
 
-  /** Blocks until every busy provider reports isBusy() == false (or a stop is
-   *  requested). For custom on_end_of_input hooks. */
+  /** Blocks until every busy provider reports isBusy() == false, in as many
+   *  polls in a row as there are providers (or until a stop is requested).
+   *  For custom on_end_of_input hooks. */
   void wait_until_idle() const;
 
   [[nodiscard]] Stats stats() const;
