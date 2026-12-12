@@ -314,6 +314,22 @@ def generate_page(name, prof, wrappers):
             out.append(f"   {w} {operand}".rstrip())
         out.append("")
 
+    # Offline replay needs an offline dataset source: the profiles without an
+    # offline CLI wrapper read live sensors, which mola-cli rejects in that mode.
+    if gui and cli:
+        out.append(
+            "With the 3D GUI, but processing every scan, in order, like the "
+            "offline run (:ref:`offline replay <mola_cli_offline_replay>`, with "
+            "MOLA and mola_lidar_odometry newer than 3.8.0):"
+        )
+        out.append("")
+        out.append(".. code-block:: bash")
+        out.append("")
+        args = re.sub(r"\s*\[additional flags\]\s*$", "", operand)
+        for w, _, presets in gui:
+            out.append("   " + " ".join(x for x in (w, args, "--offline-replay") if x))
+        out.append("")
+
     if not gui and not cli:
         out.append("No wrapper script ships for this profile.")
         out.append("")

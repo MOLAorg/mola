@@ -80,8 +80,12 @@ commands, and every tuned default with the reasoning behind it), is in
     # The same sequence, offline and as fast as the machine allows:
     mola-lo-cli-mulran KAIST01 --output-tum-path mulran-kaist01.tum
 
+    # With the GUI, but processing every scan, in order, like the offline run:
+    mola-lo-gui-mulran KAIST01 --offline-replay
+
 Every launcher prints its own usage, including the dataset-specific
-environment variables it honors, when run with no arguments.
+environment variables it honors, when run with no arguments. For
+``--offline-replay``, see :ref:`mola_cli_offline_replay`.
 
 .. seealso::
    :ref:`Launching MOLA-LO <launching_mola_lo>` for the full reference, and

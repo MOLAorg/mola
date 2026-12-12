@@ -64,11 +64,13 @@ Two runs of the same data give different answers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Expected, if you used the GUI: it paces in real time and drops scans. Use the
-offline CLI instead. With mola_lidar_odometry 3.3.0 or older and the
+offline CLI instead, or add ``--offline-replay`` to the ``mola-lo-gui-*``
+launcher, which needs MOLA and mola_lidar_odometry newer than 3.8.0 (see
+:ref:`mola_cli_offline_replay`). With mola_lidar_odometry 3.3.0 or older and the
 ``mola::IncrementalPointCloud`` local map, also set
 ``MOLA_INCREMENTAL_MAP_ASYNC_REBUILD=false``, which newer CLIs default to.
 Then verify with ``md5sum``
-that two runs are bit-identical before comparing anything. Pinning threads is
+that two runs are identical before comparing anything. Pinning threads is
 only needed with releases older than mp2p_icp 3.0.0 and MOLA 3.2.0.
 :ref:`gui_vs_cli` explains why.
 
@@ -116,6 +118,36 @@ ROS 2 frames and topics
 The full matrix of live-node, namespaced, geo-referenced and
 external-odometry configurations, with complete launch lines, is in
 :ref:`ROS 2 configurations <mola_ros2_cookbook>`.
+
+
+Offline replay (``--offline-replay``)
+--------------------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Symptom
+     - Most common cause
+   * - ``mola-cli`` stops at startup: ``Offline replay mode ... needs every
+       data source to be an offline dataset (mola::OfflineDatasetSource)``
+     - The system has a source that cannot be replayed this way: a sensor
+       driver, the ROS 2 bridge (also when it only publishes the outputs), the
+       Ouster input (also on a recording), or the video and EuRoC inputs. See
+       which sources work in :ref:`mola_cli_offline_replay`.
+   * - The replay stops at once: ``Using the OfflineDatasetSource API in this
+       class requires setting 'read_all_first' to 'true'``
+     - A rawlog source read from disk as needed. Set ``read_all_first: true``,
+       or ``MOLA_INPUT_RAWLOG_READ_ALL_FIRST=true`` with the MOLA-LO launch
+       files.
+   * - The log says ``Offline replay done``, but ``mola-cli`` keeps running
+     - As in timed playback, ``mola-cli`` only quits at the end of the dataset
+       if the source has ``quit_mola_app_on_dataset_end: true``. With the
+       MOLA-LO launch files, set ``MOLA_QUIT_ON_DATASET_END=true``, e.g. for
+       headless runs.
+   * - Dragging the slider of the dataset panel does nothing
+     - Seeking is not supported in this mode. Pause and the playback rate
+       (used as a speed limit) work.
 
 
 Results that look fine but are not
