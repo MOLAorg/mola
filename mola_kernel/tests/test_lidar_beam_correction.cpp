@@ -18,14 +18,17 @@
  */
 
 #include <mola_kernel/interfaces/FilterBase.h>
+#include <mola_kernel/interfaces/OfflineDatasetSource.h>
 #include <mola_kernel/interfaces/RawDataConsumer.h>
 #include <mola_kernel/interfaces/RawDataSourceBase.h>
 #include <mola_kernel/utils/LidarBeamCorrection.h>
+#include <mola_kernel/utils/OfflineReplay.h>
 #include <mrpt/core/bits_math.h>
 #include <mrpt/core/exceptions.h>
 #include <mrpt/maps/CGenericPointsMap.h>
 #include <mrpt/obs/CObservationIMU.h>
 #include <mrpt/obs/CObservationPointCloud.h>
+#include <mrpt/obs/CSensoryFrame.h>
 
 #include <cmath>
 #include <cstdlib>  // setenv / unsetenv
@@ -64,6 +67,29 @@ class MockSource : public RawDataSourceBase
   void initialize_rds(const Yaml&) override {}
 };
 
+/** A dataset with random access to its entries, which never sends them. */
+class MockDataset : public RawDataSourceBase, public OfflineDatasetSource
+{
+  DEFINE_MRPT_OBJECT(MockDataset, mola)
+ public:
+  MockDataset()           = default;
+  ~MockDataset() override = default;
+
+  void spinOnce() override {}
+
+  size_t datasetSize() const override { return frames.size(); }
+
+  mrpt::obs::CSensoryFrame::Ptr datasetGetObservations(size_t timestep) const override
+  {
+    return frames.at(timestep);
+  }
+
+  std::vector<mrpt::obs::CSensoryFrame::Ptr> frames;
+
+ protected:
+  void initialize_rds(const Yaml&) override {}
+};
+
 /** A filter whose output is a copy of its input, with the same label. */
 class MockFilter : public FilterBase
 {
@@ -91,6 +117,7 @@ class MockFilter : public FilterBase
 };
 }  // namespace mola
 IMPLEMENTS_MRPT_OBJECT(MockSource, mola::RawDataSourceBase, mola)
+IMPLEMENTS_MRPT_OBJECT(MockDataset, mola::RawDataSourceBase, mola)
 IMPLEMENTS_MRPT_OBJECT(MockFilter, mola::FilterBase, mola)
 
 namespace
@@ -749,6 +776,40 @@ void test_data_source()
   }
 }
 
+// mola::OfflineReplay hands the entries of a dataset to its consumers directly,
+// not through sendObservationsToFrontEnds(): they are corrected all the same,
+// and only once if the dataset is replayed again.
+void test_offline_replay()
+{
+  const auto original = makeCloud(RingType::UInt16);
+
+  auto ds = std::make_shared<mola::MockDataset>();
+  ds->initialize(yamlFromText("lidar_beam_correction:\n  lidar:\n    d_elevation_deg: 0.6\n"));
+  const auto lidar = makeObservation("lidar");
+  const auto other = makeObservation("other");
+  lidar->timestamp = mrpt::Clock::fromDouble(1.0);
+  other->timestamp = mrpt::Clock::fromDouble(2.0);
+  for (const auto& o : {lidar, other})
+  {
+    auto sf = mrpt::obs::CSensoryFrame::Create();
+    sf->insert(o);
+    ds->frames.push_back(sf);
+  }
+
+  for (int run = 0; run < 2; run++)
+  {
+    Consumer            consumer;
+    mola::OfflineReplay replay;
+    replay.add_source(ds, 0, ds->datasetSize());
+    replay.add_consumer(&consumer);
+    replay.run();
+    ASSERT_EQUAL_(consumer.received.size(), 2U);
+    ASSERT_(consumer.received.front() == lidar);
+    ASSERT_(sameCoordinates(*lidar->pointcloud, *expectedCloud(0.6)));
+    ASSERT_(sameCoordinates(*other->pointcloud, *original));
+  }
+}
+
 void test_filters_never_correct()
 {
   namespace fs              = std::filesystem;
@@ -906,6 +967,7 @@ int main()
     test_invalid_configurations();
     test_data_source();
     test_data_source_instances();
+    test_offline_replay();
     test_filters_never_correct();
     std::cout << "All LidarBeamCorrection tests passed.\n";
     return 0;
