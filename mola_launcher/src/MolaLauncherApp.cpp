@@ -626,6 +626,7 @@ void MolaLauncherApp::executor_thread(InfoPerRunningThread& rds)
         "Error: Will shutdown since thread for module named `" << rds.name
                                                                << "` ended due to an exception:\n"
                                                                << mrpt::exception_to_str(e));
+    module_failed_    = true;
     threads_must_end_ = true;
   }
 
