@@ -18,6 +18,8 @@
 
   <depend>mrpt_obs</depend>
 
+  <test_depend>mrpt_maps</test_depend>
+
   <doc_depend>doxygen</doc_depend>
 
   <!-- Minimum entries to release non-catkin pkgs: -->

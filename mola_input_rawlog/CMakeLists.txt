@@ -35,3 +35,10 @@ mola_add_library(
     mola_kernel
     mrpt_obs
 )
+
+# Tests
+if(BUILD_TESTING)
+  find_package(mrpt_maps REQUIRED)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
