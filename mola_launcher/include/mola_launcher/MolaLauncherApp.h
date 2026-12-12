@@ -76,6 +76,10 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
    *  an error, e.g. a dataset that cannot be read. */
   [[nodiscard]] bool offlineReplayFailed() const { return offline_replay_failed_; }
 
+  /** True if a module ended because of an exception: in its initialization
+   *  (e.g. a dataset that cannot be found), its main loop or onQuit(). */
+  [[nodiscard]] bool moduleFailed() const { return module_failed_; }
+
   /** @} */
 
   /** @name MOLA module listing, paths, finding, etc.
@@ -239,6 +243,7 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
   /** Set by shutdown(), also before the replay starts. */
   std::atomic_bool offline_replay_stop_{false};
   std::atomic_bool offline_replay_failed_{false};
+  std::atomic_bool module_failed_{false};
 
   /** Set to true to command all running threads to exit */
   std::atomic_bool threads_must_end_{false};

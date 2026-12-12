@@ -309,7 +309,8 @@ until then).
   `Dataset_UI` (polled in `internal_spin_tasks()`); teleport is ignored. At the
   end: `onEndOfInput()` on providers, then `notifyOfflineReplayEnded()` (same as
   a dataset end in timed playback). A replay error makes `mola-cli` exit 1
-  (`offlineReplayFailed()`). `FilterBase` is a `BusyStatusProvider` (one FIFO
+  (`offlineReplayFailed()`), and so does, in any mode, a module thread ending
+  by an exception (`moduleFailed()`: initialize(), spinOnce() or onQuit()). `FilterBase` is a `BusyStatusProvider` (one FIFO
   worker thread; pending observations counted by tokens owned by the tasks).
   User docs: `module-mola-launcher.rst` (`mola_cli_offline_replay`: examples,
   supported sources, exit codes).

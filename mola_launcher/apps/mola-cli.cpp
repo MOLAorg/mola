@@ -137,8 +137,8 @@ int mola_cli_launch_slam(
   // allowed to raise a flag: do the actual shutdown here, in a regular thread.
   app.shutdown();
 
-  // So that scripts can tell a failed offline replay from a complete one:
-  return app.offlineReplayFailed() ? 1 : 0;
+  // So that scripts can tell a failed run from a complete one:
+  return (app.offlineReplayFailed() || app.moduleFailed()) ? 1 : 0;
 }
 
 // list all RTTI classes:

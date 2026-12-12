@@ -216,13 +216,13 @@ Details:
   (``MOLA_QUIT_ON_DATASET_END=true`` in the MOLA-LO launch files), ``mola-cli``
   quits and the modules save their outputs. Otherwise, it keeps running until
   it is closed or stopped with Ctrl+C, e.g. to look at the result in the GUI.
-- **Errors.** If the replay itself stops on an error (a dataset entry that
-  cannot be read, a module that throws while processing an entry, a rawlog
-  without ``read_all_first``), ``mola-cli`` exits with code 1, as it does at
-  startup for a source that is not an offline dataset. Other failures end it
-  with code 0, as in timed playback, e.g. a module that cannot initialize (such
-  as a missing dataset file); so does Ctrl+C. Scripts should also check that
-  the ``Offline replay done`` line is in the log.
+- **Errors.** ``mola-cli`` exits with code 1 if the replay stops on an error
+  (a dataset entry that cannot be read, a module that throws while processing
+  an entry, a rawlog without ``read_all_first``), if a source is not an offline
+  dataset, and, in any mode, if a module fails: it cannot initialize (such as a
+  missing dataset file), or throws in its main loop or on quitting. Ctrl+C ends
+  it with code 0 and skips the ``Offline replay done`` line, so scripts can
+  check for that line too.
 - **Modules.** The replay only waits for the modules that report their
   activity (``mola::BusyStatusProvider``), and for those that process each
   input before returning from ``onNewObservation()``: see
