@@ -108,6 +108,8 @@ result. They all use the same driver, ``mola::OfflineReplay``
    background thread.
 
 At the end of the input, it tells those modules that no more input will come.
+``mola-cli --offline-replay`` runs a whole MOLA system from its launch files in
+the same way, see :ref:`mola_cli_offline_replay`.
 
 A module whose ``onNewObservation()`` only returns once the input has been fully
 processed needs nothing else. A module that queues its input to its own threads

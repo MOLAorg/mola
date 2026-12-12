@@ -170,6 +170,9 @@ mrpt::obs::CSensoryFrame::Ptr BinFileDataset::datasetGetObservations(size_t time
   // Insert the single observation (the point cloud) into the SensoryFrame
   sf->insert(getPointCloud(timestep));
 
+  // Random access must not keep every scan in memory: the frame owns it now.
+  read_ahead_lidar_obs_.erase(timestep);
+
   return sf;
 }
 

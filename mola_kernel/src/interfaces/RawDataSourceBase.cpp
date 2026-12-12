@@ -495,6 +495,20 @@ void RawDataSourceBase::prepareObservationBeforeFrontEnds(const CObservation::Pt
   MRPT_TRY_END
 }
 
+void RawDataSourceBase::sendOfflineEntryToFrontEnds(const mrpt::obs::CSensoryFrame::Ptr& sf)
+{
+  ASSERT_(sf);
+  for (const auto& obs : *sf)
+  {
+    if (obs)
+    {
+      sendObservationsToFrontEnds(obs);
+    }
+  }
+}
+
+void RawDataSourceBase::notifyOfflineReplayEnded() { onDatasetPlaybackEnds(); }
+
 void RawDataSourceBase::onDatasetPlaybackEnds()
 {
   if (!quit_mola_app_on_dataset_end_)

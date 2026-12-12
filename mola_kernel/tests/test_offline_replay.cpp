@@ -18,6 +18,7 @@
  */
 
 #include <mola_kernel/interfaces/BusyStatusProvider.h>
+#include <mola_kernel/interfaces/FilterBase.h>
 #include <mola_kernel/utils/OfflineReplay.h>
 #include <mrpt/core/exceptions.h>
 #include <mrpt/obs/CObservationComment.h>
@@ -1085,6 +1086,48 @@ void test_load_errors()
   ASSERT_EQUAL_(src->obs_.at(2)->loads, 1);
 }
 
+// A filter (FilterBase) between the replay and a consumer: its worker thread
+// forwards each entry before the replay moves on to the next one.
+void test_filter()
+{
+  class SlowFilter : public mola::FilterBase
+  {
+   public:
+    mrpt::rtti::CObject* clone() const override { return nullptr; }
+
+    CObservation::Ptr doFilter(const CObservation::ConstPtr& o) override
+    {
+      std::this_thread::sleep_for(2ms);
+      return std::const_pointer_cast<CObservation>(o);
+    }
+
+   protected:
+    void initialize_rds([[maybe_unused]] const mola::Yaml& cfg) override {}
+  };
+
+  Recorder     r;
+  SyncConsumer out("OUT", r);
+  SlowFilter   filter;
+  filter.attachToDataConsumer(out);
+
+  mola::OfflineReplay replay;
+  replay.add_source(std::make_shared<FakeSource>(simple_entries(10)));
+  replay.add_consumer(&filter);
+  size_t lagging    = 0;
+  replay.after_step = [&](const mola::ReplayStep& s)
+  {
+    if (r.get().size() != s.step + 1)
+    {
+      lagging++;
+    }
+    return true;
+  };
+  run_with_timeout([&]() { replay.run(); });
+  ASSERT_EQUAL_(r.get().size(), 10UL);
+  ASSERT_EQUAL_(lagging, 0UL);
+  ASSERT_(!filter.isBusy());
+}
+
 void test_determinism()
 {
   const auto run_once = []()
@@ -1144,6 +1187,7 @@ int main()
     test_exceptions();
     test_handoff_order();
     test_load_errors();
+    test_filter();
     test_determinism();
     std::cout << "All tests passed.\n";
     return 0;

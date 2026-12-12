@@ -300,6 +300,17 @@ until then).
   they replay at their own pace and catch up on the next cycle, so for them
   `execution_rate` is just a polling rate. So are `Dataset_UI` modules while
   `datasetUI_enabled()` returns `true`.
+- Offline replay mode (`--offline-replay` or `MOLA_OFFLINE_REPLAY=true`,
+  `Parameters::offline_replay`): all `RawDataSourceBase` modules except
+  `FilterBase`s must be `OfflineDatasetSource`s (checked at `spin()`). Their
+  `spinOnce()` is never called; one `mola::OfflineReplay` thread reads all of them and delivers each
+  entry through its own source (`sendOfflineEntryToFrontEnds()`), waiting on
+  every `BusyStatusProvider` module. Pause/speed come from the sources'
+  `Dataset_UI` (polled in `internal_spin_tasks()`); teleport is ignored. At the
+  end: `onEndOfInput()` on providers, then `notifyOfflineReplayEnded()` (same as
+  a dataset end in timed playback). A replay error makes `mola-cli` exit 1
+  (`offlineReplayFailed()`). `FilterBase` is a `BusyStatusProvider` (one FIFO
+  worker thread; pending observations counted by tokens owned by the tasks).
 
 ### `mola_bridge_ros2` — ROS 2 Integration
 - Consumes ROS 2 sensor topics as MOLA `RawDataSource`
@@ -886,6 +897,7 @@ by design, both needing unset-vs-empty semantics `mrpt::get_env` cannot express:
 |----------|------|---------|----------|---------|
 | `MOLA_MODULES_LIB_PATH` | path list | (unset) | `mola_launcher/src/MolaLauncherApp.cpp` | Extra directories to search for module shared libraries |
 | `MOLA_MODULES_SHARED_PATH` | path list | (unset) | `mola_launcher/src/MolaLauncherApp.cpp` | Extra directories to search for module shared (data) files |
+| `MOLA_OFFLINE_REPLAY` | bool | false | `mola_launcher/src/MolaLauncherApp.cpp` | Offline replay mode of `mola-cli` (same as `--offline-replay`) |
 | `MOLA_INCREMENTAL_MAP_DEBUG_STATS` | bool | false | `mola_metric_maps/src/IncrementalPointCloud.cpp` | Trace live/storage/free-slot counts and the map bbox on every insertion |
 | `MOLA_KEYFRAME_MAP_PROFILE_COV` | bool | false | `mola_metric_maps/src/KeyframePointCloudMap.cpp` | Print profiling stats for per-KF covariance computation |
 | `MOLA_KEYFRAME_MAP_DEBUG_ACTIVE_KFS` | bool | false | `mola_metric_maps/src/KeyframePointCloudMap.cpp` | Trace which keyframes are in the active ICP set |
