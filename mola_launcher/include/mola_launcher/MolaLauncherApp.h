@@ -72,6 +72,10 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
    * spin() returns. \sa spin(), shutdown() */
   void requestSpinExit();
 
+  /** True if the offline replay (Parameters::offline_replay) ended because of
+   *  an error, e.g. a dataset that cannot be read. */
+  [[nodiscard]] bool offlineReplayFailed() const { return offline_replay_failed_; }
+
   /** @} */
 
   /** @name MOLA module listing, paths, finding, etc.
@@ -234,6 +238,7 @@ class MolaLauncherApp : public mrpt::system::COutputLogger
   mutable std::mutex offline_replay_mtx_;
   /** Set by shutdown(), also before the replay starts. */
   std::atomic_bool offline_replay_stop_{false};
+  std::atomic_bool offline_replay_failed_{false};
 
   /** Set to true to command all running threads to exit */
   std::atomic_bool threads_must_end_{false};

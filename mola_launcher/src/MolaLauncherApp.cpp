@@ -805,7 +805,8 @@ void MolaLauncherApp::offline_replay_thread()
     MRPT_LOG_ERROR_STREAM(
         "Error: Will shutdown since the offline replay ended due to an exception:\n"
         << mrpt::exception_to_str(e));
-    threads_must_end_ = true;
+    offline_replay_failed_ = true;
+    threads_must_end_      = true;
   }
 }
 

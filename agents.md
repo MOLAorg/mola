@@ -308,7 +308,9 @@ until then).
   every `BusyStatusProvider` module. Pause/speed come from the sources'
   `Dataset_UI` (polled in `internal_spin_tasks()`); teleport is ignored. At the
   end: `onEndOfInput()` on providers, then `notifyOfflineReplayEnded()` (same as
-  a dataset end in timed playback).
+  a dataset end in timed playback). A replay error makes `mola-cli` exit 1
+  (`offlineReplayFailed()`). `FilterBase` is a `BusyStatusProvider` (one FIFO
+  worker thread; pending observations counted by tokens owned by the tasks).
 
 ### `mola_bridge_ros2` — ROS 2 Integration
 - Consumes ROS 2 sensor topics as MOLA `RawDataSource`

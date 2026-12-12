@@ -19,6 +19,8 @@
 
 #include <mola_kernel/interfaces/FilterBase.h>
 
+#include <memory>
+
 using namespace mola;
 
 // arguments: class_name, parent_class, class namespace
@@ -45,10 +47,31 @@ void FilterBase::spinOnce()
 }
 
 // Virtual interface of any RawDataConsumer
+namespace
+{
+/// Counts one pending observation while alive. Owned by its task, so it is
+/// also released when the pool discards the task without running it.
+class PendingToken
+{
+ public:
+  explicit PendingToken(std::atomic<std::size_t>& n) : n_(n) { n_++; }
+  ~PendingToken() { n_--; }
+  PendingToken(const PendingToken&)            = delete;
+  PendingToken& operator=(const PendingToken&) = delete;
+  PendingToken(PendingToken&&)                 = delete;
+  PendingToken& operator=(PendingToken&&)      = delete;
+
+ private:
+  std::atomic<std::size_t>& n_;
+};
+}  // namespace
+
 void FilterBase::onNewObservation(const CObservation::ConstPtr& o)
 {
+  auto token = std::make_shared<PendingToken>(pending_);
+
   const auto obsFut = thread_pool_.enqueue(
-      [this](const CObservation::ConstPtr& in)
+      [this, token](const CObservation::ConstPtr& in)
       {
         try
         {

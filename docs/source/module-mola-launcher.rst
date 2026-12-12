@@ -134,7 +134,10 @@ follows (e.g. ``quit_mola_app_on_dataset_end``). See
 
 - Every data source must be an offline dataset (rawlog, rosbag2, KITTI,...):
   a live source (sensor drivers, the ROS 2 bridge) is an error at startup.
-  Rawlog sources need ``read_all_first: true``.
+  Rawlog sources need ``read_all_first: true``. Filters are fine, and waited
+  for like any other module.
+- If the replay fails (e.g. a dataset cannot be read), ``mola-cli`` exits with
+  code 1.
 - The playback speed of the sources (``time_warp_scale``, or the dataset panel
   of the GUI) is used as a speed limit: ``0`` means as fast as possible. Pause
   works from the GUI too. Seeking (teleport) does not.
