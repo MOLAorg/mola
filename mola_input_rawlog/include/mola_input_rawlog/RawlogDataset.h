@@ -28,6 +28,9 @@
 #include <mrpt/io/CCompressedInputStream.h>
 #include <mrpt/version.h>  // MRPT_VERSION
 
+#include <deque>
+#include <vector>
+
 namespace mola
 {
 /** RawDataSource for datasets in MRPT rawlog format
@@ -134,6 +137,17 @@ class RawlogDataset : public RawDataSourceBase, public OfflineDatasetSource, pub
   void autoUnloadOldEntries() const;
 
   mutable std::multimap<mrpt::Clock::time_point, mrpt::obs::CObservation::Ptr> unload_queue_;
+
+  /// Random access (datasetGetObservations()): an entry read and its
+  /// observations, to unload() them once the entry is old enough.
+  struct ReadEntry
+  {
+    timestep_t                                index = 0;
+    std::vector<mrpt::obs::CObservation::Ptr> obs;
+  };
+  /// Entries read with observations, least recently read first.
+  mutable std::deque<ReadEntry> random_access_read_;
+  mutable size_t random_access_read_obs_ = 0;  ///< Observations in random_access_read_
 
   mutable timestep_t    last_used_tim_index_ = 0;
   bool                  paused_              = false;

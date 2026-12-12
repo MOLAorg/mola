@@ -31,6 +31,8 @@
 #include <mrpt/obs/CSensoryFrame.h>
 #include <mrpt/system/filesystem.h>
 
+#include <algorithm>
+
 using namespace mola;
 
 // arguments: class_name, parent_class, class namespace
@@ -216,6 +218,10 @@ void RawlogDataset::spinOnce()
 
 constexpr size_t READ_AHEAD_LEN = 10;
 constexpr size_t MAX_UNLOAD_LEN = 500;
+// Random access: the last entries read are never unloaded, since callers may
+// read some entries ahead of their use (mola::OfflineReplay reads up to 16 by
+// default) or still be using them.
+constexpr size_t MIN_LOADED_ENTRIES = 64;
 
 void RawlogDataset::doReadAheadFromFile()
 {
@@ -331,8 +337,6 @@ mrpt::obs::CSensoryFrame::Ptr RawlogDataset::datasetGetObservations(size_t times
       "Using the OfflineDatasetSource API in this class requires setting "
       "'read_all_first' to 'true'");
 
-  autoUnloadOldEntries();  // see inside function comments for motivation
-
   {
     auto lck             = mrpt::lockHelper(dataset_ui_mtx_);
     last_used_tim_index_ = timestep;
@@ -345,23 +349,51 @@ mrpt::obs::CSensoryFrame::Ptr RawlogDataset::datasetGetObservations(size_t times
 
   if (auto obs = std::dynamic_pointer_cast<mrpt::obs::CObservation>(obj); obs)
   {  // Single observation:
-
     sfRet->insert(obs);
-
-    // enqueue for auto unload in the future:
-    unload_queue_.emplace(obs->getTimeStamp(), obs);
   }
   else  //
     if (auto sf = std::dynamic_pointer_cast<mrpt::obs::CSensoryFrame>(obj); sf)
     {
       sfRet = sf;
-
-      for (auto& o : *sf) unload_queue_.emplace(o->getTimeStamp(), o);
     }
     else if (auto acts = std::dynamic_pointer_cast<mrpt::obs::CActionCollection>(obj); acts)
     {
       // odometry actions: ignore
     }
+
+  // Remember the entry, to unload its observations later. An entry read again
+  // becomes the most recent one, so what it returns now is not unloaded early:
+  std::vector<mrpt::obs::CObservation::Ptr> entryObs(sfRet->begin(), sfRet->end());
+  if (!entryObs.empty())
+  {
+    const auto it = std::find_if(
+        random_access_read_.begin(), random_access_read_.end(),
+        [timestep](const ReadEntry& e) { return e.index == timestep; });
+    if (it != random_access_read_.end())
+    {
+      random_access_read_obs_ -= it->obs.size();
+      random_access_read_.erase(it);
+    }
+    random_access_read_obs_ += entryObs.size();
+    random_access_read_.push_back({timestep, std::move(entryObs)});
+  }
+
+  // Unload the oldest entries read, once there are too many observations, but
+  // never the last MIN_LOADED_ENTRIES entries, however many observations they
+  // hold:
+  while (random_access_read_obs_ > MAX_UNLOAD_LEN &&
+         random_access_read_.size() > MIN_LOADED_ENTRIES)
+  {
+    for (const auto& o : random_access_read_.front().obs)
+    {
+      if (o)
+      {
+        o->unload();
+      }
+    }
+    random_access_read_obs_ -= random_access_read_.front().obs.size();
+    random_access_read_.pop_front();
+  }
 
   return sfRet;
 }
