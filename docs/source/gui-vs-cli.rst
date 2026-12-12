@@ -59,16 +59,20 @@ Lossless replay in the GUI: ``--offline-replay``
 ``mola-cli`` can also replay a dataset the way the offline CLI does (see
 :ref:`mola_cli_offline_replay`): each dataset entry is delivered in order, once
 the modules that report their work in progress, such as the LiDAR odometry,
-are done with the previous one. No scan is dropped, and the result does not
-depend on timing. Pass ``--offline-replay`` to any ``mola-lo-gui-*`` dataset
+are done with the previous one. No scan is dropped and, with the defaults
+below, the result does not depend on timing. Pass ``--offline-replay`` to any ``mola-lo-gui-*`` dataset
 wrapper, or set ``MOLA_OFFLINE_REPLAY=true``:
 
 .. code-block:: bash
 
    mola-lo-gui-kitti 00 --offline-replay
 
-The wrappers then apply the offline CLI's defaults listed below, so the
-trajectory is the same as that of the matching ``mola-lo-cli-*`` wrapper. The
+The wrappers then apply the offline CLI's defaults listed below (an exported
+value still overrides them), so the trajectory is the same as that of the
+matching ``mola-lo-cli-*`` wrapper, as long as each dataset entry carries at
+most one LiDAR, IMU, GNSS or odometry observation, as in rosbags. For entries
+grouping several, the offline CLI passes the odometry only the first, LiDAR
+first, while ``mola-cli`` delivers them all. The
 GUI's playback rate (x1.0 by default) becomes a speed limit: the replay never
 runs faster, and it waits instead of dropping scans when processing is slower.
 To run as fast as possible, start it with ``MOLA_TIME_WARP=0``. Pause works;
