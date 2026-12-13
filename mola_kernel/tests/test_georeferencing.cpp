@@ -91,7 +91,7 @@ void test_grid_convergence()
   check_place(TGeodeticCoords(37.642359769, -2.066569888, 843.0), 30, -0.5701, 2e-3);
   // West of the central meridian of zone 31 (3 deg), the opposite:
   check_place(TGeodeticCoords(48.85, 2.35, 50.0), 31, 0.4894, 2e-3);
-  // Southern hemisphere, east of the central meridian of zone 56 (153 deg):
+  // Southern hemisphere, west of the central meridian of zone 56 (153 deg):
   check_place(TGeodeticCoords(-33.86, 151.21, 30.0), 56, -0.9976, 2e-3);
 }
 
