@@ -66,9 +66,9 @@ void check_place(
   const char hemisphere = datum.lat.decimal_value >= 0 ? 'N' : 'S';
   for (const auto& [dx, dy] : {std::pair{1000.0, 0.0}, {0.0, 1000.0}, {-700.0, -700.0}})
   {
-    const auto   expected = enu_of_utm(datum, utm.x + dx, utm.y + dy, zone, hemisphere);
-    const auto   actual   = T.composePoint(mrpt::math::TPoint3D(utm.x + dx, utm.y + dy, 0));
-    const double err      = std::hypot(actual.x - expected.x, actual.y - expected.y);
+    const auto expected = enu_of_utm(datum, utm.x + dx, utm.y + dy, zone, hemisphere);
+    const auto actual = T.composePoint(mrpt::math::TPoint3D(utm.x + dx, utm.y + dy, datum.height));
+    const double err  = std::hypot(actual.x - expected.x, actual.y - expected.y);
     if (err > 1.0)
     {
       THROW_EXCEPTION_FMT(
@@ -76,9 +76,9 @@ void check_place(
           err);
     }
   }
-  // The datum itself is the ENU origin:
-  const auto o = T.composePoint(mrpt::math::TPoint3D(utm.x, utm.y, 0));
-  ASSERT_LT_(std::hypot(o.x, o.y), 1e-6);
+  // The datum itself (z: its height) is the ENU origin:
+  const auto o = T.composePoint(mrpt::math::TPoint3D(utm.x, utm.y, datum.height));
+  ASSERT_LT_(o.norm(), 1e-6);
 }
 
 void test_grid_convergence()

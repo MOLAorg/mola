@@ -51,9 +51,9 @@ mrpt::poses::CPose3D T_enu_to_utm(
   const auto       north       = enuOfGridPoint(0, HALF_LENGTH);
   const double     yaw         = std::atan2(north.y - south.y, north.x - south.x) - M_PI / 2;
 
-  // A UTM point p has ENU coordinates R(yaw) * (p - utmOfDatum):
+  // A UTM point p (z: height) has ENU coordinates R(yaw) * (p - utmOfDatum):
   return mrpt::poses::CPose3D::FromYawPitchRoll(yaw, 0, 0) +
-         mrpt::poses::CPose3D::FromTranslation(-utmOfDatum.x, -utmOfDatum.y, 0);
+         mrpt::poses::CPose3D::FromTranslation(-utmOfDatum.x, -utmOfDatum.y, -utmOfDatum.z);
 }
 
 }  // namespace mola

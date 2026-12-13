@@ -47,8 +47,8 @@ struct Georeferencing
 };
 
 /** Returns the pose of the UTM frame (the grid of the UTM zone of \a datum) with
- * respect to the ENU frame at \a datum, so a point with UTM coordinates `p` has
- * ENU coordinates `T_enu_to_utm + p`.
+ * respect to the ENU frame at \a datum, so a point with UTM coordinates `p` (and
+ * its height as `z`) has ENU coordinates `T_enu_to_utm + p`.
  *
  * Both frames share the vertical axis, but not the horizontal ones: UTM grid north
  * and true north differ by the grid convergence angle, up to a few degrees, which

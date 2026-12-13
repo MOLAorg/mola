@@ -280,7 +280,7 @@ Definition of the frames above:
   we have reference geodetic coordinates (latitude and longitude). Different maps built in the same zone
   will surely have different ``enu`` frames, since it is defined by collected GNSS measurements.
 - ``utm``: The origin of the `UTM zone <https://en.wikipedia.org/wiki/Universal_Transverse_Mercator_coordinate_system>`_
-  in which ``enu`` falls. Unlike ``enu``, it is **independent** of the trajectory followed while building the map.
+  in which ``enu`` falls, with heights as ``z``. Unlike ``enu``, it is **independent** of the trajectory followed while building the map.
   Its ``x``/``y`` axes are those of the UTM grid, which are not exactly East/North: ``enu -> utm`` includes a yaw,
   the grid convergence (zero on the central meridian of the zone, up to a few degrees away from it). Grid distances
   also differ from true ones by the projection scale factor (below 0.1%), which ``tf`` cannot represent.
