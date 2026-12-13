@@ -36,6 +36,7 @@ set(LIB_SRCS
   src/interfaces/SharedKeyframeMap.cpp
   src/interfaces/TransformTreeSource.cpp
   src/interfaces/VizInterface.cpp
+  src/Georeferencing.cpp
   src/LogHub.cpp
   src/utils/LidarBeamCorrection.cpp
   src/utils/OfflineReplay.cpp
