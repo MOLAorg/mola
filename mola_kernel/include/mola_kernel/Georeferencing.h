@@ -45,4 +45,21 @@ struct Georeferencing
    */
   mrpt::poses::CPose3DPDFGaussian T_enu_to_map;
 };
+
+/** Returns the pose of the UTM frame (the grid of the UTM zone of \a datum) with
+ * respect to the ENU frame at \a datum, so a point with UTM coordinates `p` (and
+ * its height as `z`) has ENU coordinates `T_enu_to_utm + p`.
+ *
+ * Both frames share the vertical axis, but not the horizontal ones: UTM grid north
+ * and true north differ by the grid convergence angle, up to a few degrees, which
+ * is the yaw of the returned pose. Grid distances also differ from true ones by
+ * the scale factor of the projection (|k-1| < 1e-3), which a rigid transformation
+ * cannot represent.
+ *
+ * \param[out] utmZone The UTM zone of \a datum.
+ * \param[out] utmBand The UTM latitude band of \a datum.
+ */
+mrpt::poses::CPose3D T_enu_to_utm(
+    const mrpt::topography::TGeodeticCoords& datum, int& utmZone, char& utmBand);
+
 }  // namespace mola

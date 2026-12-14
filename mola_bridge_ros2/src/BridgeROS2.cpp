@@ -2546,11 +2546,8 @@ void BridgeROS2::publishMetricMapGeoreferencingData(
   int                  utmZone = 0;
   char                 utmBand = 0;
   {
-    mrpt::topography::TUTMCoords utmCoordsOfENU;
-    mrpt::topography::GeodeticToUTM(g.geo_coord, utmCoordsOfENU, utmZone, utmBand);
-
-    // T_enu_to_utm = - utmCoordsOfENU  (without rotation, both are "ENU")
-    T_enu_to_utm = mrpt::poses::CPose3D::FromTranslation(-utmCoordsOfENU);
+    // UTM grid axes differ from ENU ones by the grid convergence (a yaw):
+    T_enu_to_utm = mola::T_enu_to_utm(g.geo_coord, utmZone, utmBand);
 
     geometry_msgs::msg::TransformStamped tf;
 
