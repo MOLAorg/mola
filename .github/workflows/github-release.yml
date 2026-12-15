@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - name: Checkout
-        # Pinned revision (v4.4.0); this job has "contents: write" permissions
+        # Pinned revision (v7.0.1); this job has "contents: write" permissions
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

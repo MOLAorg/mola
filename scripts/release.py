@@ -20,16 +20,17 @@ import argparse
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SKIPPED_DIRS = {"build", "install", "log"}
 IGNORE_MARKERS = ("COLCON_IGNORE", "CATKIN_IGNORE", "AMENT_IGNORE")
 
-PACKAGE_VERSION_RE = re.compile(r"(<version>)(\d+\.\d+\.\d+)(</version>)")
-PACKAGE_NAME_RE = re.compile(r"<name>\s*([^<\s]+)\s*</name>")
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 CHANGELOG_ENTRY_RE = re.compile(r"^(\d+\.\d+\.\d+) \((\d{4}-\d{2}-\d{2})\)$", re.M)
 RST_LINK_RE = re.compile(r"`([^`<]+?)\s*<([^>]+)>`_")
+CODE_SPAN_RE = re.compile(r"(`+).+?\1", re.S)
 
 
 class ReleaseError(Exception):
@@ -62,11 +63,35 @@ def package_xml_files():
     return [os.path.join(d, "package.xml") for d in package_dirs()]
 
 
+def package_field(path, tag):
+    """Return the text of a top-level element of a package.xml, or "".
+
+    Parsed as XML, so that elements inside comments are not taken.
+    """
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as e:
+        raise ReleaseError("Could not parse %s: %s" % (path, e))
+    return (root.findtext(tag) or "").strip()
+
+
 def package_version(path):
-    match = PACKAGE_VERSION_RE.search(read(path))
-    if not match:
-        raise ReleaseError("Could not find <version> in %s" % path)
-    return match.group(2)
+    version = package_field(path, "version")
+    if not VERSION_RE.match(version):
+        raise ReleaseError("Could not find a M.m.P <version> in %s" % path)
+    return version
+
+
+def escape_html(text):
+    """Escape "<" outside code spans, or Markdown hides "<map>" as an HTML tag."""
+    parts = []
+    last = 0
+    for span in CODE_SPAN_RE.finditer(text):
+        parts.append(text[last:span.start()].replace("<", "\\<"))
+        parts.append(span.group(0))
+        last = span.end()
+    parts.append(text[last:].replace("<", "\\<"))
+    return "".join(parts)
 
 
 def check_consistency(verbose=True):
@@ -94,7 +119,8 @@ def changelog_entry(changelog_path, version):
             continue
         end = entries[i + 1].start() if i + 1 < len(entries) else len(changelog)
         body = changelog[entry.end():end].split("\n", 2)[-1]
-        body = RST_LINK_RE.sub(r"[\1](\2)", body).replace("\\_", "_").strip("\n")
+        body = RST_LINK_RE.sub(r"[\1](\2)", body).replace("\\_", "_")
+        body = escape_html(body).strip("\n")
         return body or None
     return None
 
@@ -109,8 +135,9 @@ def changelog_notes(version):
         body = changelog_entry(changelog_path, version)
         if not body:
             continue
-        match = PACKAGE_NAME_RE.search(read(os.path.join(package_dir, "package.xml")))
-        package_name = match.group(1) if match else os.path.basename(package_dir)
+        package_name = package_field(
+            os.path.join(package_dir, "package.xml"), "name"
+        ) or os.path.basename(package_dir)
         sections.append("### %s\n\n%s" % (package_name, body))
     if not sections:
         raise ReleaseError("No CHANGELOG entry for version %s in any package" % version)
