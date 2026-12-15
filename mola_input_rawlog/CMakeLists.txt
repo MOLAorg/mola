@@ -37,6 +37,7 @@ mola_add_library(
 )
 
 # Tests
+option(BUILD_TESTING "Build unit tests" ON)
 if(BUILD_TESTING)
   find_package(mrpt_maps REQUIRED)
   enable_testing()

@@ -77,7 +77,9 @@ mola_add_executable(
 
 # -----------------------
 # Unit tests:
-option(MOLA_INPUT_ROSBAG2_BUILD_TESTING "Build the unit tests" ON)
+option(BUILD_TESTING "Build unit tests" ON)
+include(CMakeDependentOption)
+cmake_dependent_option(MOLA_INPUT_ROSBAG2_BUILD_TESTING "Build the unit tests" ON "BUILD_TESTING" OFF)
 if(MOLA_INPUT_ROSBAG2_BUILD_TESTING)
   enable_testing()
   mola_add_test(
