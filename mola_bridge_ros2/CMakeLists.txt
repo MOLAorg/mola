@@ -38,6 +38,7 @@ mola_find_package_or_return(rclcpp)
 mola_find_package_or_return(sensor_msgs)
 mola_find_package_or_return(geographic_msgs)
 mola_find_package_or_return(tf2)
+mola_find_package_or_return(tf2_ros)
 mola_find_package_or_return(tf2_geometry_msgs)
 
 find_package(gps_msgs QUIET) # optional
@@ -58,16 +59,36 @@ include_directories(BEFORE SYSTEM
 )
 
 # This adds non-ROS deps. The rest are handled below with ament_target_dependencies()
+# Packages used in the public header, loaded by the installed config:
+set(PUBLIC_DEPS
+  mola_kernel
+  mrpt_maps
+  rclcpp
+  tf2
+  tf2_ros
+  rcl_interfaces
+  diagnostic_msgs
+  geometry_msgs
+  geographic_msgs
+  nav_msgs
+  sensor_msgs
+  tf2_geometry_msgs
+  mrpt_nav_interfaces
+  mola_msgs
+)
+
 mola_add_library(
   TARGET ${PROJECT_NAME}
   SOURCES ${LIB_SRCS} ${LIB_PUBLIC_HDRS}
   PRIVATE_LINK_LIBRARIES
+    mrpt_libros_bridge::mrpt_libros_bridge
+    ${gps_msgs_TARGETS}
+  PUBLIC_LINK_LIBRARIES
     mola::mola_kernel
     mrpt::mrpt_maps
-    mrpt_libros_bridge::mrpt_libros_bridge
-  PUBLIC_LINK_LIBRARIES
     rclcpp::rclcpp
     tf2::tf2
+    tf2_ros::tf2_ros
     ${rcl_interfaces_TARGETS}
     ${diagnostic_msgs_TARGETS}
     ${geometry_msgs_TARGETS}
@@ -77,10 +98,8 @@ mola_add_library(
     ${tf2_geometry_msgs_TARGETS}
     ${mrpt_nav_interfaces_TARGETS}
     ${mola_msgs_TARGETS}
-    ${gps_msgs_TARGETS}
   CMAKE_DEPENDENCIES
-    mola_kernel
-    mrpt_maps
+    ${PUBLIC_DEPS}
     mrpt_libros_bridge
 )
 

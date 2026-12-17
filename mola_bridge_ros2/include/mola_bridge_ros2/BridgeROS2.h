@@ -320,9 +320,9 @@ class BridgeROS2 : public RawDataSourceBase,
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr>         subsImu_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr>   subsGNSS_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr>       subsImage_;
-#if defined(HAS_GPS_MSGS)
-  std::vector<rclcpp::Subscription<gps_msgs::msg::GPSFix>::SharedPtr> subsGPSMsg_;
-#endif
+  // Optional gps_msgs subscriptions: type-erased, so the class layout does not
+  // depend on HAS_GPS_MSGS, which is only defined while building this library.
+  std::vector<rclcpp::SubscriptionBase::SharedPtr>                               subsGPSMsg_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr subInitPose_;
 
   void callbackOnPointCloud2(
