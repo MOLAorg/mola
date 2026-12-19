@@ -65,6 +65,9 @@ extensions += ['sphinx_sitemap', 'sphinxext.opengraph']
 extensions += ['sphinx_reredirects']
 
 # Pages that were merged into others or renamed: keep their old URLs working.
+# The template keeps the target's own #section, where the default one would
+# append the incoming #fragment to it.
+redirect_html_template_file = '_templates/redirect.html'
 redirects = {
     "concept-mola-architecture": "mola_architecture.html",
     "concept-module-directories-paths": "mola_architecture.html#how-mola-finds-its-modules",

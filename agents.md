@@ -975,7 +975,8 @@ also in `:og:image:`. Figures as WebP; social cards as 1200x630 JPG. Never
 overwrite a published file there: add a new name (e.g. `_v2`). Push the image
 before merging the page that uses it.
 
-**Page titles and removed pages**: a page's `<title>` is "<heading> - MOLA".
+**Page titles and removed pages**: a page's `<title>` is "<heading> - MOLA"
+(the home page: its heading alone, ignoring `:html_title:`).
 When the heading lacks the words people search for, set an `:html_title:` field
 at the very top of the page (before its label). When removing or renaming a page,
 add its old name to `redirects` in `docs/source/conf.py`.
