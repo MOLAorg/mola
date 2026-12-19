@@ -935,6 +935,8 @@ profiles and their wrapper scripts (invocation for GUI and offline CLI, plus GUI
 with `--offline-replay` for the profiles that have both, every
 published setting with the comment that justifies it, the launch file and
 pipeline it selects). They are **not committed** -- edit the profile, not a page.
+Published results for a dataset are written by hand in
+`docs/source/dataset-results/<name>.rst.inc`, shown on its page when present.
 `.github/workflows/check-docs.yml` reconstructs the sibling-repo layout, runs the
 generator and fails the build on structural breakage (missing include, dangling
 reference, unreachable page). Sibling repos call it via `workflow_call` so their

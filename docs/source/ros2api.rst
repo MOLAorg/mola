@@ -182,6 +182,34 @@ What MOLA prints to the terminal is not affected.
 
 Published ``/tf`` frames
 ------------------------
+
+.. _mola_ros2_rep105_primer:
+
+REP-105 in short: ``map``, ``odom`` and ``base_link``
+=====================================================
+`REP-105 <https://www.ros.org/reps/rep-0105.html>`_ is the ROS convention for the frames
+of a mobile robot, chained as ``map → odom → base_link``:
+
+- ``odom → base_link`` comes from an odometry source, normally wheel encoders. It changes
+  smoothly, so it is safe for local control, but it drifts without bound.
+- ``map → odom`` comes from a localization or SLAM module. It removes that drift, so the
+  robot pose in ``map`` may jump when a correction arrives.
+- A frame has only one parent in ``/tf``. A localization module that estimates
+  ``map → base_link`` therefore publishes ``map → odom``, composing out the current
+  ``odom → base_link``.
+
+With MOLA-LO, the launch argument ``publish_localization_following_rep105`` (default ``True``)
+chooses between both ways:
+
+- Your robot publishes ``odom → base_link`` (e.g. wheel odometry): keep the default.
+  MOLA-LO publishes ``map → odom`` (case A below).
+- There is no such odometry, e.g. a handheld scanner, a drone or a LiDAR on its own: set it
+  to ``False``, so MOLA-LO publishes ``map → base_link`` (case B below). With ``True``, it
+  needs ``odom → base_link`` in ``/tf`` to compute ``map → odom``.
+- To fuse several odometry sources (wheels, LiDAR, IMU, GNSS), see case C below.
+
+Frames in each MOLA configuration
+=================================
 The frames of reference (``frame_id`` values) at work when using MOLA depend on
 your system configuration:
 

@@ -27,6 +27,11 @@ import os
 import re
 import sys
 
+# Optional "Published results" section of a dataset page: <name>.rst.inc here.
+RESULTS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "source", "dataset-results"
+)
+
 GITHUB_PROFILE_URL = (
     "https://github.com/MOLAorg/mola_lidar_odometry/blob/develop/"
     "scripts/lib/profiles/{name}.sh"
@@ -286,6 +291,15 @@ def generate_page(name, prof, wrappers):
 
     if prof["header"]:
         emit_text(prof["header"], out)
+
+    # Results published for this dataset, written by hand: they are not
+    # something a profile can know.
+    if os.path.exists(os.path.join(RESULTS_DIR, f"{name}.rst.inc")):
+        out.append("Published results")
+        out.append("-----------------")
+        out.append("")
+        out.append(f".. include:: /dataset-results/{name}.rst.inc")
+        out.append("")
 
     operand = usage_operand(prof["usage"])
 
