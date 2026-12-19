@@ -1,3 +1,5 @@
+:html_title: Build a 3D LiDAR map from a ROS bag
+
 .. _building-maps:
 
 ======================

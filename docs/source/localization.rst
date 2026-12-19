@@ -1,3 +1,5 @@
+:html_title: LiDAR localization on a prebuilt map (ROS 2)
+
 .. _localization-only:
 
 ======================

@@ -74,6 +74,12 @@ redirects = {
     "tutorial-mola-main-cli-tools": "module-mola-launcher.html",
     "mola_mapper_ros2_node": "mola_mapper.html#running-from-a-rosbag2-with-mola-cli",
     "mp2p_icp_applications": "map-tools.html",
+    # Removed pages that search engines still list:
+    "mola_mapper_3d": "mola_mapper.html",
+    "mola_mapper3d_ros2_node": "mola_mapper.html#live-slam-on-ros-2-topics",
+    "demo-kitti-lidar-slam": "datasets/kitti.html",
+    "demo-rawlog-velodyne-slam": "datasets/rawlog.html",
+    "demo-pose-graph-g2o-file": "tutorials.html",
 }
 
 # --- Findability -----------------------------------------------------------
@@ -86,6 +92,8 @@ html_baseurl = 'https://docs.mola-slam.org/latest/'
 # or per-version subdirectories, so the default '{lang}{version}{link}'
 # scheme would emit URLs that do not exist.
 sitemap_url_scheme = '{link}'
+# The home page is listed by _home_page_url() under its canonical URL.
+sitemap_excludes = ['index.html']
 
 # OpenGraph tags, so a link to these pages in chat or on social media shows
 # the page title, its own summary and a 1200x630 preview card. Every page uses
@@ -151,9 +159,12 @@ pygments_style = None
 # html_theme = 'alabaster'
 html_theme = "furo"
 
-# Page titles read "<page> - MOLA documentation", without the version: a title
-# that changes on every release is a new title for search engines each time.
-html_title = 'MOLA documentation'
+# Page titles read "<page> - MOLA", without the version: a title that changes
+# on every release is a new title for search engines each time, and a short
+# suffix leaves room for the page's own words in search results. A page can
+# set its title for search results with an ":html_title:" field at its top
+# (see _templates/page.html).
+html_title = 'MOLA'
 
 html_logo = 'imgs/mola-slam-logo.png'
 
@@ -400,7 +411,16 @@ def _drop_local_toc(app, doctree):
             node.parent.remove(node)
 
 
+def _home_page_url(app, pagename, templatename, context, doctree):
+    """One URL for the home page: the site root, not ".../index.html", in its
+    canonical link and in the sitemap (og:url is set in index.rst)."""
+    if pagename == 'index':
+        context['pageurl'] = app.config.html_baseurl
+        app.sitemap_links.put('')
+
+
 def setup(app):
     app.connect("builder-inited", build_tab_friendly_changelogs)
     app.connect("builder-inited", copy_external_images)
     app.connect("doctree-read", _drop_local_toc)
+    app.connect("html-page-context", _home_page_url)

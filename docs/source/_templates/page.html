@@ -1,10 +1,15 @@
 {% extends "!page.html" %}
 
-{#- Furo titles the home page with the site name alone ("MOLA documentation").
-    Use its own heading instead: it is the page search engines show most. -#}
+{#- Furo titles the home page with the site name alone ("MOLA").
+    Use its own heading instead: it is the page search engines show most.
+    Other pages may name the title shown in search results with an
+    ":html_title:" field at their top, when their heading lacks the words
+    people search for. -#}
 {% block htmltitle %}
 {%- if pagename == master_doc and title -%}
 <title>{{ title|striptags|e }}</title>
+{%- elif meta and meta.html_title -%}
+<title>{{ meta.html_title|e }} - {{ docstitle|striptags|e }}</title>
 {%- else -%}
 {{ super() }}
 {%- endif -%}

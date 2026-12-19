@@ -1,3 +1,5 @@
+:html_title: LIO tutorial: LiDAR mapping and localization on ROS 2
+
 .. _tutorial-ouster-lio:
 
 ===================================================
