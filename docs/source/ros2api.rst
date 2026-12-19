@@ -205,8 +205,9 @@ chooses between both ways:
   MOLA-LO publishes ``map → odom`` (case A below). Start the odometry before MOLA-LO, or
   within a few seconds: if the ``odom`` frame is still missing from ``/tf`` that long after
   the first localization result (bridge parameter ``rep105_missing_odom_fallback_timeout``,
-  5 s by default, ``0`` disables it), recent versions switch to ``map → base_link`` for the
-  rest of the run, and an odometry started later would give ``base_link`` a second parent.
+  5 s by default, ``0`` disables it), recent versions switch to ``map → base_link`` with the
+  next localization result, for the rest of the run, and an odometry started later would
+  give ``base_link`` a second parent.
 - There is no such odometry, e.g. a handheld scanner, a drone or a LiDAR on its own: set it
   to ``False``, so MOLA-LO publishes ``map → base_link`` (case B below) without waiting
   for an ``odom`` frame.
