@@ -706,7 +706,10 @@ void VoxelStatsMap::insertPointsAsScan(
     const double maxDist2 = 30.0 * 30.0;
     for (const auto& [idx, c] : cells_)
     {
-      nLowDrop += isLowSupportDropped(c) ? 1 : 0;
+      // Only the cells that would be offered but for the policy:
+      const bool offerable =
+          c.points >= insertionOptions.min_points_active && c.scans >= effectiveMinScans();
+      nLowDrop += (offerable && isLowSupportDropped(c)) ? 1 : 0;
       if (!isActive(c))
       {
         continue;
@@ -1239,6 +1242,9 @@ void VoxelStatsMap::TInsertionOptions::readFromStream(mrpt::serialization::CArch
     case 1:
       in >> equal_weight_per_scan >> min_scans_active >> min_points_active >> plane_max_thickness >>
           plane_min_ratio >> max_scans_per_cell >> remove_cells_farther_than >> max_cells;
+      // Older streams predate the low-support options: their defaults.
+      low_support_policy    = LowSupportPolicy::None;
+      low_support_min_rings = 2;
       if (version >= 1)
       {
         uint8_t pol = 0;

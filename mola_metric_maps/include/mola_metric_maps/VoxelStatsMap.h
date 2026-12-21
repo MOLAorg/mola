@@ -365,7 +365,8 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
     uint32_t low_support_min_rings = 2;
 
     /* The classification options (`min_points_active`, `plane_max_thickness`,
-     * `plane_min_ratio`) are applied when a cell's model is refreshed, i.e.
+     * `plane_min_ratio`) and the low-support options (`low_support_policy`,
+     * `low_support_min_rings`) are applied when a cell's model is refreshed, i.e.
      * when a scan touches it; `min_points_active` is also checked by
      * isActive(). */
   };
