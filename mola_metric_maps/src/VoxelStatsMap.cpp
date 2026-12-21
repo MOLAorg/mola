@@ -487,7 +487,8 @@ uint32_t VoxelStatsMap::effectiveMinScans() const
 
 void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
 {
-  c.dirty = false;
+  c.dirty                = false;
+  c.low_support_withheld = false;
 
   auto& r = c.ref;
 
@@ -518,6 +519,7 @@ void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
   // A cell fed by a single scan line holds a line, which defines no normal:
   if (isLowSupportDropped(c))
   {
+    c.low_support_withheld = true;
     return;  // not offered to matchers
   }
 
@@ -706,10 +708,8 @@ void VoxelStatsMap::insertPointsAsScan(
     const double maxDist2 = 30.0 * 30.0;
     for (const auto& [idx, c] : cells_)
     {
-      // Only the cells that would be offered but for the policy:
-      const bool offerable =
-          c.points >= insertionOptions.min_points_active && c.scans >= effectiveMinScans();
-      nLowDrop += (offerable && isLowSupportDropped(c) && cellCovariance(c)) ? 1 : 0;
+      // Cells that would be offered but for the policy, as decided at their last refresh:
+      nLowDrop += (c.low_support_withheld && c.scans >= effectiveMinScans()) ? 1 : 0;
       if (!isActive(c))
       {
         continue;

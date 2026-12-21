@@ -854,6 +854,16 @@ void test_low_support_policy()
       {3, -0.75}, {4, -0.25}, {5, 0.25}, {6, 0.75}, {7, 1.25}};
   const mrpt::math::TPoint3Df q(10.25f, 0.25f, 0.25f);  // cell of ring 5 only
 
+  const auto withheld = [](const mola::VoxelStatsMap& m)
+  {
+    size_t n = 0;
+    for (const auto& kv : m.cells())
+    {
+      n += kv.second.low_support_withheld ? 1 : 0;
+    }
+    return n;
+  };
+
   const auto build = [&](Policy pol, bool withRings)
   {
     std::mt19937 rng(11);
@@ -870,12 +880,15 @@ void test_low_support_policy()
     ASSERT_(c != nullptr);
     ASSERT_(c->model == mp2p_icp::CellModel::Plane);
     ASSERT_GT_(std::abs(c->normal.z), 0.9f);  // the noise-set normal
+    ASSERT_EQUAL_(withheld(*m), 0U);
   }
   {
     const auto m = build(Policy::Drop, true);
     const auto r = m->nn_search_cell(q, false);
     ASSERT_(r.cell == nullptr);
     ASSERT_(r.supported);
+    const size_t nWithheld = withheld(*m);
+    ASSERT_GT_(nWithheld, 0U);
 
     // Still dropped after a serialization round trip (rings and policy kept):
     mrpt::io::CMemoryStream buf;
@@ -886,12 +899,14 @@ void test_low_support_policy()
     arch >> *m2;
     ASSERT_(m2->insertionOptions.low_support_policy == Policy::Drop);
     ASSERT_(m2->nn_search_cell(q, false).cell == nullptr);
+    ASSERT_EQUAL_(withheld(*m2), nWithheld);
 
     // ... and offered again once the policy is off:
     m2->insertionOptions.low_support_policy = Policy::None;
     std::mt19937 rng(12);
     insert(*m2, *wallScanLines(rng, {{5, 0.25}}, true));
     ASSERT_(m2->nn_search_cell(q, false).cell != nullptr);
+    ASSERT_LT_(withheld(*m2), nWithheld);  // refreshed cells are no longer counted
   }
   {
     // Without a ring field nothing changes:

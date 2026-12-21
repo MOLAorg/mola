@@ -181,6 +181,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
     /// Statistics changed since the model was last computed.
     bool dirty = false;
 
+    /// Withheld by the low-support policy alone at the last model refresh.
+    bool low_support_withheld = false;
+
     /// The scan lines (ring ids, modulo 128) that fed the cell, as bits.
     uint64_t rings[2] = {0, 0};
 
