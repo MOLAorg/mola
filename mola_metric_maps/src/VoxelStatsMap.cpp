@@ -62,6 +62,14 @@ struct ScanGroup
   float    rep[3]   = {0, 0, 0};
   float    rep_d2   = std::numeric_limits<float>::max();
 
+  uint64_t rings[2] = {0, 0};  // scan lines seen, as bits
+
+  void addRing(uint16_t ring)
+  {
+    const unsigned r = ring & 127U;
+    rings[r >> 6] |= uint64_t(1) << (r & 63U);
+  }
+
   void add(double dx, double dy, double dz)
   {
     n++;
@@ -163,6 +171,8 @@ void mergeGroup(
   c.scatter[5] = static_cast<float>(S(2, 2));
   c.w_sum      = static_cast<float>(Wf);
   c.w2_sum     = static_cast<float>(W2);
+  c.rings[0] |= g.rings[0];
+  c.rings[1] |= g.rings[1];
 
   if (g.rep_d2 < c.rep_d2)
   {
@@ -218,6 +228,8 @@ void mergeCells(VoxelStatsMap::Cell& a, const VoxelStatsMap::Cell& b, bool sameS
   storeScatter(a, S);
   a.w_sum  = static_cast<float>(W);
   a.w2_sum = a.w2_sum + b.w2_sum;
+  a.rings[0] |= b.rings[0];
+  a.rings[1] |= b.rings[1];
 
   if (b.rep_d2 < a.rep_d2)
   {
@@ -259,7 +271,7 @@ std::ostream* insertionStream()
       return {};
     }
     *f << "# call\tscans\tx\ty\tz\tpoints\ttouched\tnew\tcells\tactive\tplane\tgauss"
-          "\tactive_30m\tplane_30m\n";
+          "\tactive_30m\tplane_30m\tlow_dropped\n";
     return f;
   }();
   return s_file ? s_file.get() : nullptr;
@@ -346,7 +358,7 @@ IMPLEMENTS_SERIALIZABLE(VoxelStatsMap, CMetricMap, mola)
 // Serialization
 // =====================================
 
-uint8_t VoxelStatsMap::serializeGetVersion() const { return 0; }
+uint8_t VoxelStatsMap::serializeGetVersion() const { return 1; }
 
 void VoxelStatsMap::serializeTo(mrpt::serialization::CArchive& out) const
 {
@@ -373,6 +385,7 @@ void VoxelStatsMap::serializeTo(mrpt::serialization::CArchive& out) const
       out << v;
     }
     out << c.rep_d2 << c.points << c.scans;
+    out << c.rings[0] << c.rings[1];
   }
 }
 
@@ -381,6 +394,7 @@ void VoxelStatsMap::serializeFrom(mrpt::serialization::CArchive& in, uint8_t ver
   switch (version)
   {
     case 0:
+    case 1:
     {
       float vxSize = 0;
       in >> vxSize;
@@ -411,6 +425,10 @@ void VoxelStatsMap::serializeFrom(mrpt::serialization::CArchive& in, uint8_t ver
           in >> v;
         }
         in >> c.rep_d2 >> c.points >> c.scans;
+        if (version >= 1)
+        {
+          in >> c.rings[0] >> c.rings[1];
+        }
 
         // Models are not stored, but derived:
         updateModel(idx, c);
@@ -495,6 +513,12 @@ void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
   if (c.points < insertionOptions.min_points_active)
   {
     return;
+  }
+
+  // A cell fed by a single scan line holds a line, which defines no normal:
+  if (isLowSupportDropped(c))
+  {
+    return;  // not offered to matchers
   }
 
   Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es;
@@ -584,7 +608,7 @@ void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
 
 void VoxelStatsMap::insertPointsAsScan(
     const mrpt::poses::CPose3D& cloudPose, const float* xs, const float* ys, const float* zs,
-    size_t n, const mrpt::math::TPoint3D& robotPosition)
+    size_t n, const mrpt::math::TPoint3D& robotPosition, const uint16_t* rings)
 {
   ASSERTMSG_(
       insertionOptions.equal_weight_per_scan || !(insertionOptions.max_scans_per_cell > 0),
@@ -623,6 +647,10 @@ void VoxelStatsMap::insertPointsAsScan(
     auto&      g = groups[it->second];
     const auto c = globalIdxToCenter(idx);
     g.add(gx - c.x, gy - c.y, gz - c.z);
+    if (rings)
+    {
+      g.addRing(rings[i]);
+    }
   }
 
   // 2/3: create the new cells. Nothing is inserted after this, so the cell
@@ -674,9 +702,11 @@ void VoxelStatsMap::insertPointsAsScan(
     size_t       nPlane   = 0;
     size_t       nNear    = 0;
     size_t       nNearPl  = 0;
+    size_t       nLowDrop = 0;
     const double maxDist2 = 30.0 * 30.0;
     for (const auto& [idx, c] : cells_)
     {
+      nLowDrop += isLowSupportDropped(c) ? 1 : 0;
       if (!isActive(c))
       {
         continue;
@@ -698,7 +728,7 @@ void VoxelStatsMap::insertPointsAsScan(
     row << insertionCallCounter++ << '\t' << scans_inserted_ << '\t' << robotPosition.x << '\t'
         << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << groups.size() << '\t'
         << nNew << '\t' << cells_.size() << '\t' << nActive << '\t' << nPlane << '\t'
-        << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\n';
+        << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\t' << nLowDrop << '\n';
     const std::lock_guard<std::mutex> lck(insertionStreamMtx);
     *dbg << row.str();
   }
@@ -711,7 +741,20 @@ void VoxelStatsMap::insertScan(
   const auto& xs = pts.getPointsBufferRef_x();
   const auto& ys = pts.getPointsBufferRef_y();
   const auto& zs = pts.getPointsBufferRef_z();
-  insertPointsAsScan(cloudPose, xs.data(), ys.data(), zs.data(), xs.size(), robotPosition);
+  const auto* rf = pts.getPointsBufferRef_uint16_field(mrpt::maps::CPointsMap::POINT_FIELD_RING_ID);
+  const uint16_t* rings = (rf && rf->size() == xs.size()) ? rf->data() : nullptr;
+  insertPointsAsScan(cloudPose, xs.data(), ys.data(), zs.data(), xs.size(), robotPosition, rings);
+}
+
+bool VoxelStatsMap::isLowSupportDropped(const Cell& c) const
+{
+  if (insertionOptions.low_support_policy == LowSupportPolicy::None)
+  {
+    return false;
+  }
+  const auto nRings =
+      static_cast<uint32_t>(__builtin_popcountll(c.rings[0]) + __builtin_popcountll(c.rings[1]));
+  return nRings > 0 && nRings < insertionOptions.low_support_min_rings;
 }
 
 bool VoxelStatsMap::internal_insertObservation(
@@ -1143,6 +1186,22 @@ void VoxelStatsMap::TInsertionOptions::loadFromConfigFile(
   MRPT_LOAD_CONFIG_VAR(max_scans_per_cell, double, c, s);
   MRPT_LOAD_CONFIG_VAR(remove_cells_farther_than, double, c, s);
   max_cells = static_cast<uint64_t>(c.read_double(s, "max_cells", static_cast<double>(max_cells)));
+
+  const std::string pol = c.read_string(s, "low_support_policy", "", false);
+  if (pol == "none")
+  {
+    low_support_policy = LowSupportPolicy::None;
+  }
+  else if (pol == "drop")
+  {
+    low_support_policy = LowSupportPolicy::Drop;
+  }
+  else if (!pol.empty())
+  {
+    THROW_EXCEPTION_FMT("VoxelStatsMap: unknown low_support_policy '%s' (none, drop)", pol.c_str());
+  }
+  low_support_min_rings = static_cast<uint32_t>(
+      std::max(1, c.read_int(s, "low_support_min_rings", static_cast<int>(low_support_min_rings))));
 }
 
 void VoxelStatsMap::TInsertionOptions::dumpToTextStream(std::ostream& out) const
@@ -1156,14 +1215,18 @@ void VoxelStatsMap::TInsertionOptions::dumpToTextStream(std::ostream& out) const
   LOADABLEOPTS_DUMP_VAR(max_scans_per_cell, double);
   LOADABLEOPTS_DUMP_VAR(remove_cells_farther_than, double);
   out << mrpt::format("max_cells = %lu\n", static_cast<unsigned long>(max_cells));
+  out << mrpt::format(
+      "low_support_policy = %s\n", low_support_policy == LowSupportPolicy::Drop ? "drop" : "none");
+  out << mrpt::format("low_support_min_rings = %u\n", low_support_min_rings);
 }
 
 void VoxelStatsMap::TInsertionOptions::writeToStream(mrpt::serialization::CArchive& out) const
 {
-  const int8_t version = 0;
+  const int8_t version = 1;
   out << version;
   out << equal_weight_per_scan << min_scans_active << min_points_active << plane_max_thickness
       << plane_min_ratio << max_scans_per_cell << remove_cells_farther_than << max_cells;
+  out << static_cast<uint8_t>(low_support_policy) << low_support_min_rings;
 }
 
 void VoxelStatsMap::TInsertionOptions::readFromStream(mrpt::serialization::CArchive& in)
@@ -1173,8 +1236,16 @@ void VoxelStatsMap::TInsertionOptions::readFromStream(mrpt::serialization::CArch
   switch (version)
   {
     case 0:
+    case 1:
       in >> equal_weight_per_scan >> min_scans_active >> min_points_active >> plane_max_thickness >>
           plane_min_ratio >> max_scans_per_cell >> remove_cells_farther_than >> max_cells;
+      if (version >= 1)
+      {
+        uint8_t pol = 0;
+        in >> pol >> low_support_min_rings;
+        ASSERT_LE_(pol, static_cast<uint8_t>(LowSupportPolicy::Drop));
+        low_support_policy = static_cast<LowSupportPolicy>(pol);
+      }
       break;
     default:
       MRPT_THROW_UNKNOWN_SERIALIZATION_VERSION(version);
