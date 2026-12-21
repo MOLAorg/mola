@@ -709,7 +709,7 @@ void VoxelStatsMap::insertPointsAsScan(
       // Only the cells that would be offered but for the policy:
       const bool offerable =
           c.points >= insertionOptions.min_points_active && c.scans >= effectiveMinScans();
-      nLowDrop += (offerable && isLowSupportDropped(c)) ? 1 : 0;
+      nLowDrop += (offerable && isLowSupportDropped(c) && cellCovariance(c)) ? 1 : 0;
       if (!isActive(c))
       {
         continue;
