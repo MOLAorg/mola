@@ -19,6 +19,7 @@
 
 #include <mola_metric_maps/VoxelStatsMap.h>
 #include <mrpt/io/CMemoryStream.h>
+#include <mrpt/maps/CGenericPointsMap.h>
 #include <mrpt/maps/CSimplePointsMap.h>
 #include <mrpt/obs/CObservationPointCloud.h>
 #include <mrpt/poses/CPose3D.h>
@@ -812,6 +813,138 @@ void test_merge_with()
   ASSERT_(throws([&]() { a.merge_with(a); }));
   std::cout << "test_merge_with: OK\n";
 }
+
+/** Horizontal scan lines (rings) on the wall x = 10: ring k at height z_k, from
+ *  y = -1 to 1.5, with 2 cm of range noise along x and 0.2 mm across the line. */
+mrpt::maps::CPointsMap::Ptr wallScanLines(
+    std::mt19937& rng, const std::vector<std::pair<uint16_t, double>>& ringHeights, bool withRings)
+{
+  std::normal_distribution<double> rangeNoise(0.0, 0.02);
+  std::normal_distribution<double> lineNoise(0.0, 0.0002);
+  auto                             gen = mrpt::maps::CGenericPointsMap::Create();
+  if (withRings)
+  {
+    gen->registerField_uint16(mrpt::maps::CPointsMap::POINT_FIELD_RING_ID);
+  }
+  for (const auto& [ring, z] : ringHeights)
+  {
+    for (int i = 0; i < 1250; i++)
+    {
+      gen->insertPointFast(
+          static_cast<float>(10.25 + rangeNoise(rng)), static_cast<float>(-1.0 + 0.002 * i),
+          static_cast<float>(z + lineNoise(rng)));
+      if (withRings)
+      {
+        gen->insertPointField_uint16(mrpt::maps::CPointsMap::POINT_FIELD_RING_ID, ring);
+      }
+    }
+  }
+  return gen;
+}
+
+// A cell fed by one scan line holds a line, which defines no normal: by
+// default the plane test takes the direction of least noise (here vertical),
+// and `drop` removes the cell. Clouds without rings, and cells with two rings,
+// are not affected.
+void test_low_support_policy()
+{
+  using Policy = mola::VoxelStatsMap::LowSupportPolicy;
+
+  const std::vector<std::pair<uint16_t, double>> rings = {
+      {3, -0.75}, {4, -0.25}, {5, 0.25}, {6, 0.75}, {7, 1.25}};
+  const mrpt::math::TPoint3Df q(10.25f, 0.25f, 0.25f);  // cell of ring 5 only
+
+  const auto withheld = [](const mola::VoxelStatsMap& m)
+  {
+    size_t n = 0;
+    for (const auto& kv : m.cells())
+    {
+      n += kv.second.low_support_withheld ? 1 : 0;
+    }
+    return n;
+  };
+
+  const auto build = [&](Policy pol, bool withRings)
+  {
+    std::mt19937 rng(11);
+    auto         m                         = mola::VoxelStatsMap::Create(VOXEL);
+    m->insertionOptions.min_scans_active   = 1;
+    m->insertionOptions.low_support_policy = pol;
+    insert(*m, *wallScanLines(rng, rings, withRings));
+    return m;
+  };
+
+  {
+    const auto m = build(Policy::None, true);
+    const auto c = m->nn_search_cell(q, false).cell;
+    ASSERT_(c != nullptr);
+    ASSERT_(c->model == mp2p_icp::CellModel::Plane);
+    ASSERT_GT_(std::abs(c->normal.z), 0.9f);  // the noise-set normal
+    ASSERT_EQUAL_(withheld(*m), 0U);
+  }
+  {
+    const auto m = build(Policy::Drop, true);
+    const auto r = m->nn_search_cell(q, false);
+    ASSERT_(r.cell == nullptr);
+    ASSERT_(r.supported);
+    const size_t nWithheld = withheld(*m);
+    ASSERT_GT_(nWithheld, 0U);
+
+    // Still dropped after a serialization round trip (rings and policy kept):
+    mrpt::io::CMemoryStream buf;
+    auto                    arch = mrpt::serialization::archiveFrom(buf);
+    arch << *m;
+    buf.Seek(0);
+    auto m2 = mola::VoxelStatsMap::Create();
+    arch >> *m2;
+    ASSERT_(m2->insertionOptions.low_support_policy == Policy::Drop);
+    ASSERT_(m2->nn_search_cell(q, false).cell == nullptr);
+    ASSERT_EQUAL_(withheld(*m2), nWithheld);
+
+    // ... and offered again once the policy is off:
+    m2->insertionOptions.low_support_policy = Policy::None;
+    std::mt19937 rng(12);
+    insert(*m2, *wallScanLines(rng, {{5, 0.25}}, true));
+    ASSERT_(m2->nn_search_cell(q, false).cell != nullptr);
+    ASSERT_LT_(withheld(*m2), nWithheld);  // refreshed cells are no longer counted
+  }
+  {
+    // Without a ring field nothing changes:
+    const auto m = build(Policy::Drop, false);
+    const auto c = m->nn_search_cell(q, false).cell;
+    ASSERT_(c != nullptr);
+    ASSERT_(c->model == mp2p_icp::CellModel::Plane);
+  }
+  {
+    // A cell that also holds points without rings is not judged by its rings,
+    // and that survives a serialization round trip:
+    auto m = build(Policy::Drop, true);
+    ASSERT_(m->nn_search_cell(q, false).cell == nullptr);
+    std::mt19937 rng(13);
+    insert(*m, *wallScanLines(rng, {{0, 0.15}, {0, 0.35}}, false));
+    ASSERT_(m->nn_search_cell(q, false).cell != nullptr);
+
+    mrpt::io::CMemoryStream buf;
+    auto                    arch = mrpt::serialization::archiveFrom(buf);
+    arch << *m;
+    buf.Seek(0);
+    auto m2 = mola::VoxelStatsMap::Create();
+    arch >> *m2;
+    ASSERT_(m2->nn_search_cell(q, false).cell != nullptr);
+  }
+  {
+    // Two rings in the cell: not a low-support cell.
+    std::mt19937 rng(11);
+    auto         m                         = mola::VoxelStatsMap::Create(VOXEL);
+    m->insertionOptions.min_scans_active   = 1;
+    m->insertionOptions.low_support_policy = Policy::Drop;
+    insert(*m, *wallScanLines(rng, {{5, 0.15}, {6, 0.35}}, true));
+    const auto c = m->nn_search_cell(q, false).cell;
+    ASSERT_(c != nullptr);
+    ASSERT_GT_(std::abs(c->normal.x), 0.99f);
+  }
+  std::cout << "test_low_support_policy: OK\n";
+}
 }  // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
@@ -831,6 +964,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_identity_frame_change();
     test_frame_change_out_of_range();
     test_merge_with();
+    test_low_support_policy();
     return 0;
   }
   catch (const std::exception& e)

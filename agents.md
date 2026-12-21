@@ -425,8 +425,11 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   `mp2p_icp::MetricMapMergeCapable` (a frame change, e.g. a map re-level, and
   merging): cells move by their statistics, are re-binned by their moved mean,
   and cells landing in one voxel merge as the union of their points (the larger
-  scan count on a frame change, the sum on a merge of two maps). Tests:
-  `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
+  scan count on a frame change, the sum on a merge of two maps). Each cell keeps
+  the ring ids that fed it (from the cloud's `ring` field; serialized since map
+  version 1); `low_support_policy: drop` withholds cells fed by fewer than
+  `low_support_min_rings` rings (default off; clouds without rings unaffected).
+  Tests: `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
   `mrpt::maps::CGenericPointsMap`, backed by **one** incremental spatial index
@@ -915,7 +918,7 @@ by design, both needing unset-vs-empty semantics `mrpt::get_env` cannot express:
 | `MOLA_KEYFRAME_MAP_VIZ_SHOW_COV_DECIMATION` | uint32 | 0 | `mola_metric_maps/src/KeyframePointCloudMap.cpp` | Decimation factor when rendering covariance ellipsoids |
 | `MOLA_LOCALMAP_APPROXIMATE_COV` | bool | (module default) | consumed via YAML, see `KeyframePointCloudMap::TCreationOptions::approximate_cov` | Configures the live local map's approximate-cov2cov path (does not affect a loaded `.mm`, whose flag is read from the file) |
 | `MOLA_MM_COV_DIAG_FILE` | path | (unset) | `mola_metric_maps/src/cov_diagnostics.h` | Append per-matching-call cov-to-cov degeneracy stats to this file: pairing count, how many had an identity (isotropic fallback) covariance on each side, and the 10/50/90 percentiles of the weight's eigenvalue ratio. Costs nothing when unset; computed serially after the parallel matching loop |
-| `MOLA_VOXELSTATSMAP_FILE` | path | (unset) | `mola_metric_maps/src/VoxelStatsMap.cpp` | Append one line per scan inserted into a `VoxelStatsMap`: points, touched, new and total cells, active, plane and Gaussian cells overall, and active and plane cells within 30 m of the robot (`active_30m`, `plane_30m`). Costs nothing when unset |
+| `MOLA_VOXELSTATSMAP_FILE` | path | (unset) | `mola_metric_maps/src/VoxelStatsMap.cpp` | Append one line per scan inserted into a `VoxelStatsMap`: points, touched, new and total cells, active, plane and Gaussian cells overall, active and plane cells within 30 m of the robot (`active_30m`, `plane_30m`), and cells withheld by the low-support policy (`low_dropped`). Costs nothing when unset |
 | `TEST_GENERATE_3D_SCENES` | bool | false | `mola_metric_maps/tests/test-mola_metric_maps_ndt.cpp` | Regenerate reference 3D scene files instead of comparing against them |
 | `MOLA_YAML_VERBOSE` | bool | false | `mola_yaml/src/yaml_helpers.cpp` | Print each external YAML file loaded via `@include`/`@import` |
 
