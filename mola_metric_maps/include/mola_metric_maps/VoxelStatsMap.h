@@ -67,8 +67,9 @@ namespace mola
  *   a line does not define a surface normal: the plane test would take the
  *   direction of least sensor noise instead. With `low_support_policy: drop`,
  *   cells fed by fewer than `low_support_min_rings` rings are not offered to
- *   matchers. The rings come from the `ring` field of the inserted clouds;
- *   clouds without one are never affected. Off by default.
+ *   matchers. The rings come from the `ring` field of the inserted clouds. A
+ *   cell that also holds points without one is never withheld, so clouds
+ *   without a ring field are never affected. Off by default.
  *
  * Diagnostics: if the environment variable `MOLA_VOXELSTATSMAP_FILE` names a
  * writable file, one line per inserted scan is appended with the cell counts
@@ -183,6 +184,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
 
     /// Withheld by the low-support policy alone at the last model refresh.
     bool low_support_withheld = false;
+
+    /// Fed by points without a ring id, so `rings` does not describe its support.
+    bool unringed = false;
 
     /// The scan lines (ring ids, modulo 128) that fed the cell, as bits.
     uint64_t rings[2] = {0, 0};

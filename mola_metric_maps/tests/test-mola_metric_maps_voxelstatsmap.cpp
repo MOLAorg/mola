@@ -916,6 +916,23 @@ void test_low_support_policy()
     ASSERT_(c->model == mp2p_icp::CellModel::Plane);
   }
   {
+    // A cell that also holds points without rings is not judged by its rings,
+    // and that survives a serialization round trip:
+    auto m = build(Policy::Drop, true);
+    ASSERT_(m->nn_search_cell(q, false).cell == nullptr);
+    std::mt19937 rng(13);
+    insert(*m, *wallScanLines(rng, {{0, 0.15}, {0, 0.35}}, false));
+    ASSERT_(m->nn_search_cell(q, false).cell != nullptr);
+
+    mrpt::io::CMemoryStream buf;
+    auto                    arch = mrpt::serialization::archiveFrom(buf);
+    arch << *m;
+    buf.Seek(0);
+    auto m2 = mola::VoxelStatsMap::Create();
+    arch >> *m2;
+    ASSERT_(m2->nn_search_cell(q, false).cell != nullptr);
+  }
+  {
     // Two rings in the cell: not a low-support cell.
     std::mt19937 rng(11);
     auto         m                         = mola::VoxelStatsMap::Create(VOXEL);

@@ -63,6 +63,7 @@ struct ScanGroup
   float    rep_d2   = std::numeric_limits<float>::max();
 
   uint64_t rings[2] = {0, 0};  // scan lines seen, as bits
+  bool     unringed = false;  // points without a ring id
 
   void addRing(uint16_t ring)
   {
@@ -173,6 +174,7 @@ void mergeGroup(
   c.w2_sum     = static_cast<float>(W2);
   c.rings[0] |= g.rings[0];
   c.rings[1] |= g.rings[1];
+  c.unringed = c.unringed || g.unringed;
 
   if (g.rep_d2 < c.rep_d2)
   {
@@ -230,6 +232,7 @@ void mergeCells(VoxelStatsMap::Cell& a, const VoxelStatsMap::Cell& b, bool sameS
   a.w2_sum = a.w2_sum + b.w2_sum;
   a.rings[0] |= b.rings[0];
   a.rings[1] |= b.rings[1];
+  a.unringed = a.unringed || b.unringed;
 
   if (b.rep_d2 < a.rep_d2)
   {
@@ -385,7 +388,7 @@ void VoxelStatsMap::serializeTo(mrpt::serialization::CArchive& out) const
       out << v;
     }
     out << c.rep_d2 << c.points << c.scans;
-    out << c.rings[0] << c.rings[1];
+    out << c.rings[0] << c.rings[1] << c.unringed;
   }
 }
 
@@ -427,7 +430,11 @@ void VoxelStatsMap::serializeFrom(mrpt::serialization::CArchive& in, uint8_t ver
         in >> c.rep_d2 >> c.points >> c.scans;
         if (version >= 1)
         {
-          in >> c.rings[0] >> c.rings[1];
+          in >> c.rings[0] >> c.rings[1] >> c.unringed;
+        }
+        else
+        {
+          c.unringed = c.points > 0;  // their rings were not recorded
         }
 
         // Models are not stored, but derived:
@@ -653,6 +660,10 @@ void VoxelStatsMap::insertPointsAsScan(
     {
       g.addRing(rings[i]);
     }
+    else
+    {
+      g.unringed = true;
+    }
   }
 
   // 2/3: create the new cells. Nothing is inserted after this, so the cell
@@ -709,7 +720,9 @@ void VoxelStatsMap::insertPointsAsScan(
     for (const auto& [idx, c] : cells_)
     {
       // Cells that would be offered but for the policy, as decided at their last refresh:
-      nLowDrop += (c.low_support_withheld && c.scans >= effectiveMinScans()) ? 1 : 0;
+      const bool offerable =
+          c.points >= insertionOptions.min_points_active && c.scans >= effectiveMinScans();
+      nLowDrop += (offerable && c.low_support_withheld) ? 1 : 0;
       if (!isActive(c))
       {
         continue;
@@ -751,7 +764,8 @@ void VoxelStatsMap::insertScan(
 
 bool VoxelStatsMap::isLowSupportDropped(const Cell& c) const
 {
-  if (insertionOptions.low_support_policy == LowSupportPolicy::None)
+  // Points without a ring id may span any directions: such a cell is not judged.
+  if (insertionOptions.low_support_policy == LowSupportPolicy::None || c.unringed)
   {
     return false;
   }
