@@ -196,8 +196,10 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
     /// The model offered to matchers, in the map frame.
     mp2p_icp::NearestCellCapable::CellRef ref;
 
-    /// Number of distinct scan lines that fed the cell. Zero if unknown: any
-    /// point without a ring id may come from a scan line of its own.
+    /// Number of distinct scan lines that fed the cell, as told by the ring ids
+    /// modulo 128: two scan lines 128 ids apart are too far from each other to
+    /// share a small cell. Zero if unknown: any point without a ring id may come
+    /// from a scan line of its own.
     [[nodiscard]] uint32_t ringCount() const
     {
       if (unringed)

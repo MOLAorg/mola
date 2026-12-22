@@ -979,6 +979,14 @@ void test_ring_count()
   arch >> *m2;
   ASSERT_EQUAL_(rings(*m2), 3);
 
+  // Two maps merged hold the scan lines of both, each one counted once:
+  auto other                               = mola::VoxelStatsMap::Create(VOXEL);
+  other->insertionOptions.min_scans_active = 1;
+  insert(*other, *wallScanLines(rng, {{6, 0.15}, {90, 0.35}}, true));
+  ASSERT_EQUAL_(rings(*other), 2);
+  m2->merge_with(*other);
+  ASSERT_EQUAL_(rings(*m2), 4);
+
   // Unknown once the cell holds points without a ring id:
   insert(*m, *wallScanLines(rng, {{0, 0.25}}, false));
   ASSERT_EQUAL_(rings(*m), 0);
