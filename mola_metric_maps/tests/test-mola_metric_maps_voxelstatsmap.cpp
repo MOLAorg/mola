@@ -987,6 +987,13 @@ void test_ring_count()
   m2->merge_with(*other);
   ASSERT_EQUAL_(rings(*m2), 4);
 
+  // ... and an unknown number of them if one held points without a ring id:
+  auto unringed                               = mola::VoxelStatsMap::Create(VOXEL);
+  unringed->insertionOptions.min_scans_active = 1;
+  insert(*unringed, *wallScanLines(rng, {{0, 0.25}}, false));
+  m2->merge_with(*unringed);
+  ASSERT_EQUAL_(rings(*m2), 0);
+
   // Unknown once the cell holds points without a ring id:
   insert(*m, *wallScanLines(rng, {{0, 0.25}}, false));
   ASSERT_EQUAL_(rings(*m), 0);
