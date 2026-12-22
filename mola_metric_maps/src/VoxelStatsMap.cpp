@@ -504,6 +504,9 @@ void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
                  static_cast<float>(center.x + c.mean[0]), static_cast<float>(center.y + c.mean[1]),
                  static_cast<float>(center.z + c.mean[2]));
   r.model = mp2p_icp::CellModel::Inactive;
+#if defined(MP2P_ICP_HAS_CELL_RINGS)
+  r.rings = static_cast<uint8_t>(c.ringCount());
+#endif
 
   const auto cov = cellCovariance(c);
   if (!cov)
@@ -764,13 +767,11 @@ void VoxelStatsMap::insertScan(
 
 bool VoxelStatsMap::isLowSupportDropped(const Cell& c) const
 {
-  // Points without a ring id may span any directions: such a cell is not judged.
-  if (insertionOptions.low_support_policy == LowSupportPolicy::None || c.unringed)
+  if (insertionOptions.low_support_policy == LowSupportPolicy::None)
   {
     return false;
   }
-  const auto nRings =
-      static_cast<uint32_t>(__builtin_popcountll(c.rings[0]) + __builtin_popcountll(c.rings[1]));
+  const auto nRings = c.ringCount();
   return nRings > 0 && nRings < insertionOptions.low_support_min_rings;
 }
 
