@@ -945,6 +945,62 @@ void test_low_support_policy()
   }
   std::cout << "test_low_support_policy: OK\n";
 }
+
+#if defined(MP2P_ICP_HAS_CELL_RINGS)
+// The number of scan lines of each cell, as offered to matchers.
+void test_ring_count()
+{
+  const mrpt::math::TPoint3Df q(10.25f, 0.25f, 0.25f);
+
+  std::mt19937 rng(17);
+  auto         m                       = mola::VoxelStatsMap::Create(VOXEL);
+  m->insertionOptions.min_scans_active = 1;
+
+  const auto rings = [&](const mola::VoxelStatsMap& map)
+  {
+    const auto* c = map.nn_search_cell(q, false).cell;
+    ASSERT_(c != nullptr);
+    return static_cast<int>(c->rings);
+  };
+
+  insert(*m, *wallScanLines(rng, {{5, 0.25}}, true));
+  ASSERT_EQUAL_(rings(*m), 1);
+  insert(*m, *wallScanLines(rng, {{5, 0.26}}, true));  // the same one again
+  ASSERT_EQUAL_(rings(*m), 1);
+  insert(*m, *wallScanLines(rng, {{6, 0.15}, {70, 0.35}}, true));
+  ASSERT_EQUAL_(rings(*m), 3);
+
+  // It survives a serialization round trip:
+  mrpt::io::CMemoryStream buf;
+  auto                    arch = mrpt::serialization::archiveFrom(buf);
+  arch << *m;
+  buf.Seek(0);
+  auto m2 = mola::VoxelStatsMap::Create();
+  arch >> *m2;
+  ASSERT_EQUAL_(rings(*m2), 3);
+
+  // Two maps merged hold the scan lines of both, each one counted once:
+  auto other                               = mola::VoxelStatsMap::Create(VOXEL);
+  other->insertionOptions.min_scans_active = 1;
+  insert(*other, *wallScanLines(rng, {{6, 0.15}, {90, 0.35}}, true));
+  ASSERT_EQUAL_(rings(*other), 2);
+  m2->merge_with(*other);
+  ASSERT_EQUAL_(rings(*m2), 4);
+
+  // ... and an unknown number of them if one held points without a ring id:
+  auto unringed                               = mola::VoxelStatsMap::Create(VOXEL);
+  unringed->insertionOptions.min_scans_active = 1;
+  insert(*unringed, *wallScanLines(rng, {{0, 0.25}}, false));
+  m2->merge_with(*unringed);
+  ASSERT_EQUAL_(rings(*m2), 0);
+
+  // Unknown once the cell holds points without a ring id:
+  insert(*m, *wallScanLines(rng, {{0, 0.25}}, false));
+  ASSERT_EQUAL_(rings(*m), 0);
+
+  std::cout << "test_ring_count: OK\n";
+}
+#endif
 }  // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
@@ -965,6 +1021,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_frame_change_out_of_range();
     test_merge_with();
     test_low_support_policy();
+#if defined(MP2P_ICP_HAS_CELL_RINGS)
+    test_ring_count();
+#endif
     return 0;
   }
   catch (const std::exception& e)

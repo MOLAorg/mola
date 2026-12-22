@@ -429,6 +429,8 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   the ring ids that fed it (from the cloud's `ring` field; serialized since map
   version 1); `low_support_policy: drop` withholds cells fed by fewer than
   `low_support_min_rings` rings (default off; clouds without rings unaffected).
+  The count is also offered to matchers (`CellRef::rings`, 0 = unknown), for
+  `Matcher_VoxelCell`'s `thin_cell_rings`.
   Tests: `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
@@ -997,3 +999,4 @@ MRPT is the `mrpt3` release: MRPT 3 is required, so tests against MRPT 2.x versi
 | nanoflann >= 1.11 (CMake `nanoflann_VERSION`, `NANOFLANN_VERSION`, giving the public `MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE`) | `mola_metric_maps/CMakeLists.txt`, `IncrementalKDTree.cpp`, `IncrementalPointCloud.cpp`, `apps/mm-ipc-bake-kdtree`, python bindings, tests | nanoflann | 1.11.0 | 2026-07-25 | no: every ROS distro ships it, but the mrpt3 PyPI wheel embeds nanoflann 1.10.1 |
 | `__has_include(<mrpt/ros2bridge/rgbd.h>)` (`MOLA_ROS2BRIDGE_HAS_RGBD`) | `BridgeROS2.cpp`, `mola_input_rosbag2/src/Rosbag2Dataset.cpp` | mrpt_libros_bridge | 4.3.0 | 2026-11-23 | no: humble (4.2.0), jazzy (4.1.0) |
 | `mp2p_icp/NearestCellCapable.h` found in `mp2p_icp_map`'s include directories (CMake, giving the public `MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP`) | `mola_metric_maps/CMakeLists.txt` (`VoxelStatsMap` sources and test), `src/register.cpp`, `tests/CMakeLists.txt` | mp2p_icp | unreleased (after 3.3.0) | 2026-12-04 | no: not released yet |
+| `MP2P_ICP_HAS_CELL_RINGS` | `mola_metric_maps/src/VoxelStatsMap.cpp`, `tests/test-mola_metric_maps_voxelstatsmap.cpp` | mp2p_icp | unreleased (after 3.4.0) | 2026-12-22 | no: not released yet |
