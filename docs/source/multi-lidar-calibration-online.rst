@@ -277,5 +277,6 @@ Where is my data processed?
 
    <div class="mc-related">
      <a href="lidar-camera-calibration-online.html"><strong>LiDAR-camera calibration</strong><span>Find where the camera sits relative to the LiDAR, from a ROS bag of a target board.</span></a>
+     <a href="lidar-vertical-bend-check-online.html"><strong>LiDAR vertical bend check</strong><span>Find out if the beam elevations of your LiDAR bend your maps, from a short drive.</span></a>
      <a href="rosbag-to-point-cloud-map.html"><strong>ROS bag to 3D map</strong><span>Upload a LiDAR recording and get a point cloud map with LiDAR SLAM.</span></a>
    </div>

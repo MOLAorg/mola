@@ -149,7 +149,8 @@ options, including what to do when your bag has no ``/tf``.
 Any MOLA data source can correct the elevation angle of the beams of a
 spinning LiDAR while its point clouds are read, so every consumer (odometry
 modules, the GUI, an exported rawlog) gets corrected points, with no need for a
-corrected copy of the recording. It is **off by default**.
+corrected copy of the recording. It is **off by default**. To measure the correction
+of your LiDAR, see the :ref:`LiDAR vertical bend check <lidar-vertical-bend-check-online>`.
 
 Corrections are defined per sensor, in the common parameters of the data
 source module:

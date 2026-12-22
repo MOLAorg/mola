@@ -96,6 +96,7 @@
   Camera calibration <camera-calibration-online>
   LiDAR-camera calibration <lidar-camera-calibration-online>
   Multi-LiDAR calibration and time sync <multi-lidar-calibration-online>
+  LiDAR vertical bend check <lidar-vertical-bend-check-online>
 
 .. toctree::
   :maxdepth: 2
