@@ -30,6 +30,10 @@
 #include <string>
 #include <vector>
 
+/** Feature macro: LocalizationUpdate has `enu_position_cov`. For sources built
+ *  against several mola_kernel versions (e.g. mola_state_estimation). */
+#define MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV 1
+
 namespace mola
 {
 /** Virtual interface for SLAM/odometry methods publishing poses.
@@ -67,6 +71,13 @@ class LocalizationSourceBase
     /** Localization "quality": 0.0=worst, 1.0=best
      *  \note Field added in MOLA v1.4.0 */
     double quality = 1.0;
+
+    /** Covariance of the vehicle position in the ENU frame of the
+     *  geo-reference (E, N, U axes), if the source estimates it jointly with
+     *  T_enu_to_map. Composing the separate covariances of T_enu_to_map and of
+     *  `pose` overestimates it, the more the farther from the `map` origin.
+     *  \note Field added in MOLA v3.9.0 */
+    std::optional<mrpt::math::CMatrixDouble33> enu_position_cov;
   };
 
   using localization_updates_callback_t = std::function<void(const LocalizationUpdate&)>;

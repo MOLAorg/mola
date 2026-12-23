@@ -2343,9 +2343,19 @@ void BridgeROS2::publishLocalizationGeoRef(const LocalizationSourceBase::Localiz
   MRPT_LOG_DEBUG_STREAM(
       "Publishing geo-referenced pose from localization update of method '" << l.method << "'");
 
-  // Localization gives us map -> base_link:
-  const auto& robot_wrt_map = l.pose;
-  const auto  robot_wrt_enu = geoRefInfo->T_enu_to_map.mean + mrpt::poses::CPose3D(robot_wrt_map);
+  // Localization gives us map -> base_link. Its uncertainty in ENU combines that of the
+  // localization and that of the geo-reference:
+  mrpt::poses::CPose3DPDFGaussian robotPdfWrtEnu = geoRefInfo->T_enu_to_map;
+  {
+    mrpt::poses::CPose3DPDFGaussian robotPdfWrtMap;
+    robotPdfWrtMap.mean = mrpt::poses::CPose3D(l.pose);
+    if (l.cov)
+    {
+      robotPdfWrtMap.cov = l.cov.value();
+    }
+    robotPdfWrtEnu += robotPdfWrtMap;
+  }
+  const auto& robot_wrt_enu = robotPdfWrtEnu.mean;
 
   const mrpt::math::TPoint3D pos_wrt_enu = robot_wrt_enu.translation();
 
@@ -2376,6 +2386,34 @@ void BridgeROS2::publishLocalizationGeoRef(const LocalizationSourceBase::Localiz
     msg.pose.orientation = rosPoseEnu.orientation;
 
     pubGeoPose->publish(msg);
+
+    // The same position as a NavSatFix, with its covariance, for map viewers:
+    const std::string geoFixLabel = (l.method.empty() ? "slam"s : l.method) + "/geo_fix"s;
+    auto              pubGeoFix =
+        get_publisher<sensor_msgs::msg::NavSatFix>(geoFixLabel, rclcpp::SystemDefaultsQoS());
+
+    sensor_msgs::msg::NavSatFix fix;
+    fix.header.stamp    = msg.header.stamp;
+    fix.header.frame_id = l.child_frame;
+    fix.status.status   = sensor_msgs::msg::NavSatStatus::STATUS_FIX;
+    fix.status.service  = sensor_msgs::msg::NavSatStatus::SERVICE_GPS;
+    fix.latitude        = msg.pose.position.latitude;
+    fix.longitude       = msg.pose.position.longitude;
+    fix.altitude        = msg.pose.position.altitude;
+    // ENU position covariance (row-major): the joint one if the source gives
+    // it, else the first 3x3 block of the composed pose one:
+    for (int r = 0; r < 3; r++)
+    {
+      for (int c = 0; c < 3; c++)
+      {
+        fix.position_covariance.at(3 * r + c) =
+            l.enu_position_cov ? (*l.enu_position_cov)(r, c) : robotPdfWrtEnu.cov(r, c);
+      }
+    }
+    fix.position_covariance_type = (l.cov || l.enu_position_cov)
+                                       ? sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_KNOWN
+                                       : sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_APPROXIMATED;
+    pubGeoFix->publish(fix);
   }
   catch (const std::exception& e)
   {

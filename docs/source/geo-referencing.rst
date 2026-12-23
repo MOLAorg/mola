@@ -90,6 +90,9 @@ and 5 deg): drive a few meters.
   geo-reference (ENU origin latitude/longitude/height, :math:`T_{\text{enu}}^{\text{map}}`, UTM zone).
 - ``state_estimation/geo_pose`` (``geographic_msgs/GeoPoseStamped``): the vehicle pose in latitude, longitude
   and height, with its ENU orientation.
+- ``state_estimation/geo_fix`` (``sensor_msgs/NavSatFix``): the same position with its covariance in ENU
+  (the smoother solves it jointly with the geo-reference, so it is not inflated far from the ``map``
+  origin); map viewers draw it directly.
 - ``state_estimation/pose`` (``nav_msgs/Odometry``): the fused pose in ``map``.
 
 A goal given in latitude/longitude can be converted to the ``map`` frame with the geo-reference

@@ -210,7 +210,8 @@ class BridgeROS2 : public RawDataSourceBase,
     std::string publish_tf_from_slam_source;
 
     /// If enabled, SLAM/Localization results in geo-referenced maps will be published as
-    /// geographic_msgs/GeoPoseStamped messages.
+    /// geographic_msgs/GeoPoseStamped (`<method>/geo_pose`) and sensor_msgs/NavSatFix
+    /// (`<method>/geo_fix`, with the position covariance) messages.
     bool publish_geo_referenced_poses_from_slam = true;
 
     /// If enabled, robot pose observations (typically, ground truth from datasets), will be
