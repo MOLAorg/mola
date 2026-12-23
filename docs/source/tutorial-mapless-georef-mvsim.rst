@@ -1,3 +1,5 @@
+:html_title: Map-less LiDAR + low-cost GPS (no RTK) geo-referenced localization in ROS 2 (MVSim) - MOLA
+
 .. _tutorial-mapless-georef-mvsim:
 
 =========================================================================================
@@ -5,7 +7,7 @@ Map-less geo-referenced localization with a low-cost GNSS (MVSim demo)
 =========================================================================================
 
 This tutorial shows how MOLA gives a vehicle a pose that is **smooth and locally precise**
-(centimeters per meter traveled, from the LiDAR odometry) and **globally as accurate as its
+(about a centimeter per meter traveled, from the LiDAR odometry) and **globally as accurate as its
 GNSS receiver allows**, from a **consumer GNSS receiver without RTK**, and **without any prior
 map**: the
 :ref:`state estimation smoother <mola_sta_est_smoother>` fuses LiDAR odometry, wheel odometry and the
@@ -21,7 +23,8 @@ geo-referenced results can be checked on any web map.
 In the 10-minute simulated drive of this tutorial, the raw GNSS fixes are off by 2.5 m (median)
 and the displacement between fixes 10 m apart by 1 m. The MOLA geo-referenced pose converges
 in 9 s, and it is off by 2.2 m, which is the slowly varying part of the GNSS error that no
-filtering can remove, while its displacements over 10 m are within 10 cm, without any map.
+filtering can remove, while its displacements over 10 m are off by 10 cm (median; 14 cm for the
+geo-referenced ``geo_fix``), without any map.
 
 |
 
@@ -41,8 +44,9 @@ Each sensor of the vehicle fails in its own way:
   farm track, and averaging a few of them does not remove such a slowly varying error.
 
 MOLA keeps the trajectory in a local ``map`` frame, with the shape given by the LiDAR
-odometry, and estimates the transformation from that frame to the Earth
-(:math:`T_{\text{enu}}^{\text{map}}`, a local East-North-Up frame) from the GNSS fixes. The
+odometry, and estimates from the GNSS fixes the transformation
+:math:`T_{\text{enu}}^{\text{map}}` between that frame and ``enu``, a local East-North-Up
+frame on Earth. The
 odometry decides the shape of the trajectory over tens of meters, and the GNSS its position
 and orientation on Earth over hundreds of meters, where the odometry drift becomes larger
 than the GNSS error. The geo-referenced pose (``map`` pose composed with that
@@ -64,9 +68,10 @@ in MVSim, which can be adapted to other places in Spain:
   plus a fine soil texture for close views.
 - **Trees**: ~5000 olive and almond trees at their real positions, with the heights measured
   by the LiDAR survey.
-- **Buildings**: the Spanish Cadastre footprints, with LiDAR heights and their real roofs.
+- **Buildings**: the Spanish Cadastre footprints, with LiDAR heights and roofs textured with the
+  orthophoto.
 - **Roads**: a graph of the drivable roads and tracks, with their junctions (OpenStreetMap
-  plus lanes traced on the orthophoto), for future autonomous driving experiments.
+  plus lanes traced on the orthophoto), used by the navigation demo of section 5.
 
 .. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-route.webp
    :width: 100%
@@ -100,6 +105,9 @@ sensors:
      - **Low-cost GNSS** at 1 Hz: 0.5 m white noise **plus 2 m of time-correlated error**
        (first-order Gauss-Markov per axis, 120 s correlation time). Its covariance reports
        the total, 2.06 m (1-sigma per axis).
+   * - ``/camera_front/image_raw``
+     - ``sensor_msgs/Image``
+     - Front camera, 1280x720, 10 Hz (for road detectors, section 5).
    * - ``/gps_ground_truth``
      - ``sensor_msgs/NavSatFix``
      - An ideal GNSS receiver at the vehicle origin, only to compare the estimates.
@@ -110,7 +118,8 @@ sensors:
 --------------------------------
 
 Install MOLA (see :ref:`installing`), MVSim and the Foxglove bridge (this demo needs MVSim newer than
-2.3.3 and MOLA newer than 3.8.0, or both built from source):
+2.3.3, MOLA newer than 3.8.0 and mola_state_estimation newer than 3.6.0, or all of them built
+from source):
 
 .. code-block:: bash
 
@@ -163,7 +172,11 @@ Then, in three terminals:
               gnss_mode:=live_georef gnss_topic_name:=/gps1 \
               mola_lo_reference_frame:=lidar_odom \
               publish_localization_following_rep105:=True \
-              localization_publish_tf_source:=state_estimation/map_odom
+              localization_publish_tf_source:=state_estimation/map_odom \
+              use_rviz:=False
+
+        A warning at startup, ``map_to_odom_frame_name='odom_wheels' is not a known odometry
+        source``, is normal: that odometry is not received yet.
 
     .. tab-item:: #3: Visualization
 
@@ -179,22 +192,28 @@ What each part of the MOLA command does:
 - ``ros2-lidar-odometry.launch.py`` with ``use_state_estimator:=True`` runs MOLA-LO and the
   :ref:`smoother <mola_sta_est_smoother>` together, and ``gnss_mode:=live_georef`` makes the
   smoother estimate the geo-reference online from ``/gps1``, with no map. The
-  ``lidar3d-gicp-dual-cells`` pipeline is the one with the lowest drift on this world.
-- ``MOLA_INCREMENTAL_MAP_MAX_SIZE=80``: the LiDAR odometry local map only keeps 80 m around
-  the vehicle. When the vehicle comes back to a place, the points it left there carry the
-  odometry drift since then (meters, after a lap), and registering the new scans against
-  them would make the odometry jump: it is better to forget them, since the GNSS is what
-  keeps the global consistency here.
+  ``lidar3d-gicp-dual-cells`` pipeline is the one with the best local precision on this world.
+- ``MOLA_INCREMENTAL_MAP_MAX_SIZE=80``: the points of the LiDAR odometry local map are only
+  kept within 80 m of the vehicle (half the side of a cube around it; the coarser cells layer
+  of this pipeline keeps up to 200 m, ``MOLA_CELLS_MAP_EXTENT``). When the vehicle comes back
+  to a place, the points it left there carry the odometry drift since then (meters, after a
+  lap), and registering the new scans against them would make the odometry jump: it is
+  better to forget them, since the GNSS is what keeps the global consistency here.
 - ``MOLA_REL_POSE_INCR_SIGMA_*``: how much each LiDAR odometry increment (one per scan) may
   bend: 5 mm and 0.0005 rad. This sets the balance between the LiDAR odometry, which wins
   over tens of meters, and the GNSS, which wins over hundreds.
 - ``MOLA_NAVSTATE_GNSS_BIAS_*``: the GNSS error is modeled as it is, a slowly varying bias
-  (2 m, 120 s correlation time, estimated as extra states) plus fast noise (1 m). Without it,
-  the smoother would take every fix as independent, become overconfident after a few tens
-  of fixes, and report sub-meter sigmas while the real error is meters.
+  (2 m, 120 s correlation time, estimated as extra states) plus fast noise. The simulated
+  noise is 0.5 m; ``WHITE_SIGMA_XY=1.0`` replaces the horizontal sigma that the receiver
+  reports, and twice the true value gives a smoother pose (10 instead of 16 cm of error over
+  10 m). Without the bias model, the smoother would take every fix as independent, become
+  overconfident after a few tens of fixes, and report sub-meter sigmas while the real error
+  is meters. ``gps`` is the label of the GNSS sensor in MOLA (set by the launch file), not its
+  topic.
 - ``MOLA_SE_CONVERGENCE_POS_SIGMA``: the geo-reference is published once its 1-sigma
   position uncertainty is below 3 m, and keeps being updated afterwards
-  (``MOLA_SE_GEOREF_TRACK_AFTER_CONVERGENCE``).
+  (``MOLA_SE_GEOREF_TRACK_AFTER_CONVERGENCE``). It must be above the bias sigma, which it can
+  never get below.
 - ``MOLA_NAVSTATE_SIGMA_INTEGRATOR_*``: how tightly the velocity of the vehicle is tied to its
   poses (1.0 by default). Tighter, the velocity used to predict the pose between scans is
   better, and the published pose has half as many jumps of more than 5 cm.
@@ -214,10 +233,11 @@ The outputs:
 - ``/state_estimation/geo_fix`` (``sensor_msgs/NavSatFix``): the fused vehicle position
   (latitude, longitude, height) with its covariance in East-North-Up, once the geo-reference
   has converged. ``/state_estimation/geo_pose`` (``geographic_msgs/GeoPoseStamped``) has the
-  same, plus the vehicle orientation.
+  same position (without covariance), plus the vehicle orientation.
 - ``/state_estimation/pose`` (``nav_msgs/Odometry``): the fused vehicle pose in the ``map``
   frame.
-- ``/tf`` and ``/tf_static``: ``map -> odom``, and ``enu -> map`` (the geo-reference).
+- ``/tf`` and ``/tf_static``: ``map -> odom`` and ``map -> lidar_odom``, and ``enu -> map``
+  (the geo-reference) and ``enu -> utm``.
 - ``/state_estimator/geo_ref_metadata`` (``mrpt_nav_interfaces/GeoreferencingMetadata``): the
   geo-reference itself, datum and :math:`T_{\text{enu}}^{\text{map}}`.
 
@@ -228,11 +248,11 @@ The outputs:
 
 Once MOLA is running, the vehicle needs to move a few tens of meters before the smoother can
 tell which way the ``map`` frame points on Earth: the geo-reference converges after
-**9 s** (its position sigma is then 1.6 m), and ``/state_estimation/geo_fix`` starts being
+**9 s**, and ``/state_estimation/geo_fix`` starts being
 published. In Foxglove, the map panel then shows the three tracks: the raw GNSS fixes (red),
 the MOLA geo-referenced pose (blue) and the ground truth (green).
 
-These are the results of a 10-minute run (two laps, 2.4 km), against the ground truth:
+These are the results of a 10-minute run (just over two laps, 2.4 km), against the ground truth:
 
 .. list-table::
    :header-rows: 1
@@ -269,12 +289,22 @@ The raw fixes (red) carry both kinds of GNSS error. The MOLA geo-referenced pose
 only the slowly varying one (dashed: the 30 s average of the GNSS error): the noise is gone,
 and what is left is the part of the error that changes over minutes, which no filter can
 separate from the true position within a few minutes. That is the global accuracy *the GNSS
-allows*. A better receiver (or a longer correlation time of its
-errors, with more time to average them) lowers the dashed line, and MOLA follows it.
+allows*. A better receiver (a smaller slowly varying error, or one that changes faster, so
+that more of it averages out) lowers the dashed line, and MOLA follows it.
+
+The dashed line is a *centered* average, which also uses the next 15 s of fixes, so it is a
+reference, not something a real-time estimator can match at every instant: MOLA only has the
+past, and its memory of the GNSS error (its 120 s correlation time, and the stiffness of the
+odometry) makes it lag when that error changes quickly, as between minutes 6 and 9, where it
+stays about 1 m above the line. Over the whole run, both have the same median, 2.21 m. Doing
+better would need the trajectory shape held over the ~500 m driven while the GNSS error
+changes, and the odometry drift over that distance (about 0.5 %, 2.5 m) is as large as that
+error itself.
 
 The shaded band is the 95 % uncertainty that MOLA reports with each ``geo_fix``. It brackets
-the actual error most of the time; around minute 4 the slowly varying GNSS error of this run
-reaches about 5 m (2.5 sigma of the simulated process) and goes over it.
+the actual error 84 % of the time, not 95 %: the reported sigma (1.6 m per axis) is below the
+2 m of the simulated GNSS bias, so when that error reaches about 5 m (around minute 4) the
+actual error goes over the band.
 
 .. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-zoom.webp
    :width: 75%
@@ -292,17 +322,21 @@ slowly varying GNSS error of that moment.
 
 - **A worse (or better) GNSS**: the GNSS errors of the simulator are set with environment
   variables, before launching it (terminal #1), e.g. 5 m of correlated error that changes
-  over 10 minutes:
+  over 10 minutes, with MOLA told the same in terminal #2:
 
   .. code-block:: bash
 
+      # Terminal #1:
       MVSIM_GNSS_CORRELATED_STD=5.0 MVSIM_GNSS_CORRELATED_TIME=600 \
         ros2 launch mvsim demo_farmland.launch.py do_fake_localization:=False
+      # Terminal #2, in the MOLA command (the convergence threshold must stay above the bias):
+      MOLA_NAVSTATE_GNSS_BIAS_SIGMA_XY=5.0 MOLA_NAVSTATE_GNSS_BIAS_TIME_CONSTANT=600 \
+        MOLA_SE_CONVERGENCE_POS_SIGMA=7.0 ...
 
   ``MVSIM_GNSS_WHITE_STD`` sets the white noise, and ``MVSIM_ODOM_X_MULTIPLIER`` /
-  ``MVSIM_ODOM_YAW_MULTIPLIER`` the wheel odometry errors (1.02 and 0.97 by default). Remember
-  to tell MOLA about a different GNSS too (``MOLA_NAVSTATE_GNSS_BIAS_*``). The local precision
-  does not change; the global error follows the slowly varying part of the GNSS error.
+  ``MVSIM_ODOM_YAW_MULTIPLIER`` the wheel odometry errors (1.02 and 0.97 by default). The local
+  precision does not change; the global error follows the slowly varying part of the GNSS
+  error.
 - **Another run**: ``MVSIM_RANDOM_SEED=2`` gives other GNSS errors (``1`` by default).
 - **Pick where to go**: instead of the fixed loop, the vehicle can drive itself along the roads
   to the goals you click in Foxglove, with the route planner, A* planner and path follower of
@@ -347,9 +381,15 @@ slowly varying GNSS error of that moment.
 The command of terminal #2 works for any vehicle with a 3D LiDAR, an IMU, wheel odometry and
 a GNSS receiver: change the topic names, and check:
 
-- The **GNSS covariance** must be honest: it is the weight of each fix. Many receivers report
-  sigmas well below their real error when not in RTK; republish their fixes with realistic
-  ones if needed (see :ref:`geo-referencing <geo-referencing>`).
+- The **GNSS error model** (``MOLA_NAVSTATE_GNSS_BIAS_*``) is tuned here to the simulated
+  receiver: set the bias sigma and correlation time of yours (e.g. from a static recording of
+  some minutes), and keep ``MOLA_SE_CONVERGENCE_POS_SIGMA`` above that sigma.
+  ``MOLA_NAVSTATE_GNSS_BIAS_LABELS`` is the label of the GNSS sensor in MOLA
+  (``gps`` with this launch file), not its topic.
+- The **GNSS covariance** is the weight of each fix where it is not replaced (vertical axis,
+  or all axes without ``MOLA_NAVSTATE_GNSS_BIAS_WHITE_SIGMA_XY``), so it must be honest. Many
+  receivers report sigmas well below their real error when not in RTK; republish their
+  fixes with realistic ones if needed (see :ref:`localization-lo_georef_gnss_imu_kinematics`).
 - The **antenna position** (lever arm) comes from ``/tf``, from ``base_link`` to the GNSS
   ``frame_id``.
 - ``MOLA_ODOM_OUT_OF_PLANE_STD_Z`` / ``_ROLL_PITCH`` let the wheel odometry disagree with the

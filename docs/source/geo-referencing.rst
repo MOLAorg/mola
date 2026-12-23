@@ -136,7 +136,8 @@ fell back to float or no-RTK for 1-2 minutes at a time under trees, replays agai
 odometry trajectory gave ~6 cm horizontal error with RTK fixed and ~12 cm median through the outages (where
 the raw fixes were 0.5-2 m off), with ~1 deg heading error, without the AHRS (with it: ~11 and ~27 cm). With
 a consumer (non-RTK) receiver the geo-reference inherits its bias (meters), while the trajectory stays
-locally as accurate as the LiDAR odometry.
+locally as accurate as the LiDAR odometry (a simulated example with numbers:
+:ref:`tutorial-mapless-georef-mvsim`).
 
 |
 
