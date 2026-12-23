@@ -75,6 +75,7 @@
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <set>
+#include <sstream>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float32.hpp>
 #include <std_msgs/msg/string.hpp>
@@ -2343,21 +2344,21 @@ void BridgeROS2::publishLocalizationGeoRef(const LocalizationSourceBase::Localiz
   MRPT_LOG_DEBUG_STREAM(
       "Publishing geo-referenced pose from localization update of method '" << l.method << "'");
 
-  // Localization gives us map -> base_link:
-  const auto& robot_wrt_map = l.pose;
-  const auto  robot_wrt_enu = geoRefInfo->T_enu_to_map.mean + mrpt::poses::CPose3D(robot_wrt_map);
-
-  const mrpt::math::TPoint3D pos_wrt_enu = robot_wrt_enu.translation();
-
-  mrpt::topography::TGeodeticCoords pose_coords;
-
   try
   {
+    // Localization gives us map -> base_link. Its uncertainty in ENU combines that
+    // of the localization and that of the geo-reference:
+    const mrpt::poses::CPose3DPDFGaussian robotPdfWrtEnu =
+        mola::pose_in_enu(*geoRefInfo, mrpt::poses::CPose3D(l.pose), l.cov);
+    const auto&                robot_wrt_enu = robotPdfWrtEnu.mean;
+    const mrpt::math::TPoint3D pos_wrt_enu   = robot_wrt_enu.translation();
+
     mrpt::topography::TGeocentricCoords geocentricPt;
     mrpt::topography::ENUToGeocentric(
         pos_wrt_enu, geoRefInfo->geo_coord, geocentricPt,
         mrpt::topography::TEllipsoid::Ellipsoid_WGS84());
 
+    mrpt::topography::TGeodeticCoords pose_coords;
     mrpt::topography::geocentricToGeodetic(geocentricPt, pose_coords);
 
     // Publish:
@@ -2376,6 +2377,35 @@ void BridgeROS2::publishLocalizationGeoRef(const LocalizationSourceBase::Localiz
     msg.pose.orientation = rosPoseEnu.orientation;
 
     pubGeoPose->publish(msg);
+
+    // The same position as a NavSatFix, with its covariance, for map viewers:
+    const std::string geoFixLabel = (l.method.empty() ? "slam"s : l.method) + "/geo_fix"s;
+    auto              pubGeoFix =
+        get_publisher<sensor_msgs::msg::NavSatFix>(geoFixLabel, rclcpp::SystemDefaultsQoS());
+
+    sensor_msgs::msg::NavSatFix fix;
+    fix.header.stamp    = msg.header.stamp;
+    fix.header.frame_id = l.child_frame;
+    fix.status.status   = sensor_msgs::msg::NavSatStatus::STATUS_FIX;
+    fix.latitude        = msg.pose.position.latitude;
+    fix.longitude       = msg.pose.position.longitude;
+    fix.altitude        = msg.pose.position.altitude;
+    // ENU position covariance (row-major): the joint one if the source gives
+    // it, else the first 3x3 block of the composed pose one:
+    for (int r = 0; r < 3; r++)
+    {
+      for (int c = 0; c < 3; c++)
+      {
+        fix.position_covariance.at(3 * r + c) =
+            l.enu_position_cov ? (*l.enu_position_cov)(r, c) : robotPdfWrtEnu.cov(r, c);
+      }
+    }
+    // Known if the localization gives it; else unknown (only that of the
+    // geo-reference, it would look much better than it is):
+    fix.position_covariance_type = (l.cov || l.enu_position_cov)
+                                       ? sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_KNOWN
+                                       : sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
+    pubGeoFix->publish(fix);
   }
   catch (const std::exception& e)
   {
@@ -2511,13 +2541,34 @@ void BridgeROS2::timerPubMapLayer(const std::string& layerName, const MapSourceB
 void BridgeROS2::publishMetricMapGeoreferencingData(
     const mola::Georeferencing& g, const std::string& georefTopic)
 {
-  MRPT_LOG_INFO_STREAM(
-      "Publishing map georeferencing metadata: T_enu_to_map="
-      << g.T_enu_to_map.mean.asString()  //
-      << " geo_coord.lat=" << g.geo_coord.lat.getAsString()  //
-      << " geo_coord.lon=" << g.geo_coord.lon.getAsString()  //
-      << " geo_coord.height=" << g.geo_coord.height  //
-  );
+  // At INFO level only for a new datum on this topic:
+  bool newDatum = false;
+  {
+    std::lock_guard<std::mutex> lck(georefLoggedDatumMtx_);
+    auto                        it = georefLoggedDatum_.find(georefTopic);
+    if (it == georefLoggedDatum_.end() ||
+        it->second.lat.decimal_value != g.geo_coord.lat.decimal_value ||
+        it->second.lon.decimal_value != g.geo_coord.lon.decimal_value ||
+        it->second.height != g.geo_coord.height)
+    {
+      georefLoggedDatum_[georefTopic] = g.geo_coord;
+      newDatum                        = true;
+    }
+  }
+  std::stringstream ss;
+  ss << "Publishing map georeferencing metadata: T_enu_to_map="
+     << g.T_enu_to_map.mean.asString()  //
+     << " geo_coord.lat=" << g.geo_coord.lat.getAsString()  //
+     << " geo_coord.lon=" << g.geo_coord.lon.getAsString()  //
+     << " geo_coord.height=" << g.geo_coord.height;
+  if (newDatum)
+  {
+    MRPT_LOG_INFO(ss.str());
+  }
+  else
+  {
+    MRPT_LOG_DEBUG(ss.str());
+  }
 
   // Publish several georeference items:
   // 1) /tf's  ENU->MAP, ENU->UTM

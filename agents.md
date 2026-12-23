@@ -766,6 +766,7 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_VIZ_HAS_CAMERA_ORIENTATION` | `interfaces/VizInterface.h` | `update_viewport_camera()`: look-at, azimuth, elevation and distance of the viewport camera (optional: default returns false) |
 | `MOLA_KERNEL_DATASET_UI_HAS_TIME` | `interfaces/Dataset_UI.h` | `datasetUI_time()`/`datasetUI_total_time()` |
 | `MOLA_KERNEL_DATASET_UI_HAS_ENABLED` | `interfaces/Dataset_UI.h` | `datasetUI_enabled()` |
+| `MOLA_KERNEL_LOCALIZATION_UPDATE_HAS_ENU_POSITION_COV` | `interfaces/LocalizationSourceBase.h` | `LocalizationUpdate::enu_position_cov`: joint ENU position covariance (BridgeROS2 `geo_fix`) |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_GEO_REFERENCE` | `interfaces/NavStateFilter.h` | geo-reference accessor |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME` | `interfaces/NavStateFilter.h` | `transform_frame()` |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `interfaces/NavStateFilter.h` | `fuse_pose_deferred()`: a pose whose covariance is a future |

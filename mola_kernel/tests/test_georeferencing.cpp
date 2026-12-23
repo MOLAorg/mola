@@ -95,6 +95,42 @@ void test_grid_convergence()
   check_place(TGeodeticCoords(-33.86, 151.21, 30.0), 56, -0.9976, 2e-3);
 }
 
+// The ENU position covariance of a pose in the map frame: the map one rotated by
+// the geo-reference, plus the geo-reference uncertainty, which grows with the
+// distance to the map origin through its azimuth uncertainty.
+void test_pose_in_enu()
+{
+  mrpt::math::CMatrixDouble66 cov;
+  cov.setZero();
+  cov(0, 0) = 0.04;  // x [m^2]
+  cov(1, 1) = 0.01;  // y [m^2]
+  cov(2, 2) = 0.09;  // z [m^2]
+
+  // Identity geo-reference, no uncertainty: the same covariance.
+  mola::Georeferencing g;
+  const auto           p = mrpt::poses::CPose3D::FromXYZYawPitchRoll(10, 0, 0, 0, 0, 0);
+  auto                 r = mola::pose_in_enu(g, p, cov);
+  ASSERT_NEAR_(r.cov(0, 0), 0.04, 1e-9);
+  ASSERT_NEAR_(r.cov(1, 1), 0.01, 1e-9);
+  ASSERT_NEAR_(r.cov(2, 2), 0.09, 1e-9);
+
+  // A map rotated 90 deg (yaw) from ENU: map x is north, so the variances swap.
+  g.T_enu_to_map.mean = mrpt::poses::CPose3D::FromXYZYawPitchRoll(0, 0, 0, M_PI / 2, 0, 0);
+  r                   = mola::pose_in_enu(g, p, cov);
+  ASSERT_NEAR_(r.cov(0, 0), 0.01, 1e-9);
+  ASSERT_NEAR_(r.cov(1, 1), 0.04, 1e-9);
+  ASSERT_NEAR_(r.mean.y(), 10.0, 1e-9);
+
+  // An azimuth sigma of the geo-reference, 1 deg: d * sigma across, at d = 10 m.
+  g.T_enu_to_map.mean = mrpt::poses::CPose3D();
+  g.T_enu_to_map.cov.setZero();
+  const double sYaw        = 1.0 * M_PI / 180.0;
+  g.T_enu_to_map.cov(3, 3) = sYaw * sYaw;
+  r                        = mola::pose_in_enu(g, p, std::nullopt);
+  ASSERT_NEAR_(r.cov(0, 0), 0.0, 1e-9);
+  ASSERT_NEAR_(r.cov(1, 1), 100.0 * sYaw * sYaw, 1e-9);
+}
+
 }  // namespace
 
 int main()
@@ -102,6 +138,7 @@ int main()
   try
   {
     test_grid_convergence();
+    test_pose_in_enu();
     std::cout << "All georeferencing tests passed.\n";
     return 0;
   }

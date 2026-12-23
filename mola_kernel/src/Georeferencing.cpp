@@ -56,4 +56,19 @@ mrpt::poses::CPose3D T_enu_to_utm(
          mrpt::poses::CPose3D::FromTranslation(-utmOfDatum.x, -utmOfDatum.y, -utmOfDatum.z);
 }
 
+mrpt::poses::CPose3DPDFGaussian pose_in_enu(
+    const Georeferencing& g, const mrpt::poses::CPose3D& poseInMap,
+    const std::optional<mrpt::math::CMatrixDouble66>& covInMap)
+{
+  mrpt::poses::CPose3DPDFGaussian inMap;
+  inMap.mean = poseInMap;
+  if (covInMap)
+  {
+    inMap.cov = *covInMap;
+  }
+  mrpt::poses::CPose3DPDFGaussian inEnu = g.T_enu_to_map;
+  inEnu += inMap;
+  return inEnu;
+}
+
 }  // namespace mola

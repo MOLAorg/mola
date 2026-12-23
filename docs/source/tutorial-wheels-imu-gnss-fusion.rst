@@ -306,6 +306,8 @@ The estimator publishes, among others:
      - Fused pose and velocity (``nav_msgs/Odometry``) in ``map``
    * - ``/state_estimation/geo_pose``
      - Fused pose as latitude, longitude, altitude and ENU orientation
+   * - ``/state_estimation/geo_fix``
+     - Fused position as ``sensor_msgs/NavSatFix``, with its ENU covariance (e.g. for map viewers)
    * - ``/state_estimator/geo_ref_metadata``
      - The geo-reference (``mrpt_nav_interfaces/GeoreferencingMetadata``)
 

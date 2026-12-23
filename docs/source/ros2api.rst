@@ -145,6 +145,11 @@ These are the topics of a typical MOLA-LO system:
    * - ``<method>/geo_pose``
      - ``geographic_msgs/GeoPoseStamped``
      - The pose in latitude, longitude and height, once the geo-reference is known.
+   * - ``<method>/geo_fix``
+     - ``sensor_msgs/NavSatFix``
+     - The same position, with its ENU covariance (localization plus geo-reference
+       uncertainty, jointly estimated if the source provides it), for map viewers (e.g. the
+       Foxglove Map panel).
    * - ``<method>/geo_ref_metadata``
      - ``mrpt_nav_interfaces/GeoreferencingMetadata``
      - The geo-reference (transient local QoS): ``lidar_odometry/...`` for a loaded

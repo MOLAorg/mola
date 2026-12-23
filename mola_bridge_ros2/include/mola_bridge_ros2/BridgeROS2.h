@@ -41,6 +41,8 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <map>
+#include <mutex>
 #include <nav_msgs/msg/odometry.hpp>
 #include <optional>
 #include <rcl_interfaces/msg/log.hpp>
@@ -210,7 +212,8 @@ class BridgeROS2 : public RawDataSourceBase,
     std::string publish_tf_from_slam_source;
 
     /// If enabled, SLAM/Localization results in geo-referenced maps will be published as
-    /// geographic_msgs/GeoPoseStamped messages.
+    /// geographic_msgs/GeoPoseStamped (`<method>/geo_pose`) and sensor_msgs/NavSatFix
+    /// (`<method>/geo_fix`, with the position covariance) messages.
     bool publish_geo_referenced_poses_from_slam = true;
 
     /// If enabled, robot pose observations (typically, ground truth from datasets), will be
@@ -604,6 +607,11 @@ class BridgeROS2 : public RawDataSourceBase,
   size_t publishQueuedRosoutLogs();
   void   publishMetricMapGeoreferencingData(
         const mola::Georeferencing& g, const std::string& georefTopic);
+
+  /// Datum last logged at INFO level, per geo-reference topic (an estimated
+  /// geo-reference is re-published often, with the same datum).
+  std::map<std::string, mrpt::topography::TGeodeticCoords> georefLoggedDatum_;
+  std::mutex                                               georefLoggedDatumMtx_;
 };
 
 }  // namespace mola
