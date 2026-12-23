@@ -107,7 +107,7 @@ sensors:
        the total, 2.06 m (1-sigma per axis).
    * - ``/camera_front/image_raw``
      - ``sensor_msgs/Image``
-     - Front camera, 1280x720, 10 Hz (for road detectors, section 5).
+     - Front camera, 1280x720, 2 Hz (for road detectors, section 5).
    * - ``/gps_ground_truth``
      - ``sensor_msgs/NavSatFix``
      - An ideal GNSS receiver at the vehicle origin, only to compare the estimates.
@@ -173,7 +173,7 @@ Then, in three terminals:
               mola_lo_reference_frame:=lidar_odom \
               publish_localization_following_rep105:=True \
               localization_publish_tf_source:=state_estimation/map_odom \
-              use_rviz:=False
+              use_sim_time:=True use_rviz:=False
 
         A warning at startup, ``map_to_odom_frame_name='odom_wheels' is not a known odometry
         source``, is normal: that odometry is not received yet.
@@ -193,6 +193,7 @@ What each part of the MOLA command does:
   :ref:`smoother <mola_sta_est_smoother>` together, and ``gnss_mode:=live_georef`` makes the
   smoother estimate the geo-reference online from ``/gps1``, with no map. The
   ``lidar3d-gicp-dual-cells`` pipeline is the one with the best local precision on this world.
+  ``use_sim_time:=True``: MOLA runs on the simulation clock (``/clock``, published by MVSim).
 - ``MOLA_INCREMENTAL_MAP_MAX_SIZE=80``: the points of the LiDAR odometry local map are only
   kept within 80 m of the vehicle (half the side of a cube around it; the coarser cells layer
   of this pipeline keeps up to 200 m, ``MOLA_CELLS_MAP_EXTENT``). When the vehicle comes back
