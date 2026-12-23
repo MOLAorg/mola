@@ -380,7 +380,8 @@ slowly varying GNSS error of that moment.
 --------------------------------
 
 The command of terminal #2 works for any vehicle with a 3D LiDAR, an IMU, wheel odometry and
-a GNSS receiver: change the topic names, and check:
+a GNSS receiver: change the topic names, drop ``use_sim_time:=True`` (a real vehicle has no
+``/clock``; keep it only to replay bags with ``ros2 bag play --clock``), and check:
 
 - The **GNSS error model** (``MOLA_NAVSTATE_GNSS_BIAS_*``) is tuned here to the simulated
   receiver: set the bias sigma and correlation time of yours (e.g. from a static recording of
