@@ -686,7 +686,7 @@ Results: ``/tf``, topics and saved files
 
 Also published: ``/lidar_odometry/pose_quality`` (ICP quality, 0 to 1),
 ``/diagnostics``, and, once the map is geo-referenced, ``enu → map`` and
-``enu → utm`` on ``/tf`` plus a ``geo_pose`` and a ``geo_ref_metadata`` topic
+``enu → utm`` on ``/tf`` plus ``geo_pose``, ``geo_fix`` and ``geo_ref_metadata`` topics
 (see :ref:`mola_ros2_cookbook_gnss`). Inside a namespace, topics and services
 are under it, except ``/diagnostics`` and the ``/initialpose`` subscription.
 Disable the local map topic with ``publish_local_map:=False``, and the GUIs
@@ -821,7 +821,8 @@ coordinates while the robot moves. The smoother estimates the ``enu → map``
 transform online from the GNSS fixes and, once converged, publishes
 ``enu → map`` and ``enu → utm`` on ``/tf``, the geo-reference on
 ``/state_estimator/geo_ref_metadata``, and the vehicle latitude, longitude and
-height on ``/state_estimation/geo_pose``. The robot must move a few meters
+height on ``/state_estimation/geo_pose`` (and ``/state_estimation/geo_fix``, a
+``sensor_msgs/NavSatFix`` with its covariance). The robot must move a few meters
 before the azimuth converges, unless an attitude IMU gives it.
 
 .. container:: mola-tpl

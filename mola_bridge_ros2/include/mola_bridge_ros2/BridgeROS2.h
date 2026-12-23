@@ -41,6 +41,8 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <map>
+#include <mutex>
 #include <nav_msgs/msg/odometry.hpp>
 #include <optional>
 #include <rcl_interfaces/msg/log.hpp>
@@ -605,6 +607,11 @@ class BridgeROS2 : public RawDataSourceBase,
   size_t publishQueuedRosoutLogs();
   void   publishMetricMapGeoreferencingData(
         const mola::Georeferencing& g, const std::string& georefTopic);
+
+  /// Datum last logged at INFO level, per geo-reference topic (an estimated
+  /// geo-reference is re-published often, with the same datum).
+  std::map<std::string, mrpt::topography::TGeodeticCoords> georefLoggedDatum_;
+  std::mutex                                               georefLoggedDatumMtx_;
 };
 
 }  // namespace mola

@@ -72,10 +72,13 @@ class LocalizationSourceBase
      *  \note Field added in MOLA v1.4.0 */
     double quality = 1.0;
 
-    /** Covariance of the vehicle position in the ENU frame of the
-     *  geo-reference (E, N, U axes), if the source estimates it jointly with
-     *  T_enu_to_map. Composing the separate covariances of T_enu_to_map and of
-     *  `pose` overestimates it, the more the farther from the `map` origin.
+    /** Covariance [m^2] of the position of `child_frame` (as in `pose`) in the
+     *  ENU frame of the geo-reference (E, N, U axes), if the source estimates it
+     *  jointly with T_enu_to_map. Composing the covariances of T_enu_to_map and
+     *  of `pose` ignores their correlation: for a jointly estimated
+     *  geo-reference, that usually overestimates it, more so far from the `map`
+     *  origin. It may be that of a slightly older state than `pose` (e.g. the
+     *  latest keyframe).
      *  \note Field added in MOLA v3.9.0 */
     std::optional<mrpt::math::CMatrixDouble33> enu_position_cov;
   };
