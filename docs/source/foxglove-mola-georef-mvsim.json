@@ -1,0 +1,150 @@
+{
+ "configById": {
+  "map!georef": {
+   "layer": "satellite",
+   "zoomLevel": 18,
+   "followTopic": "/gps_ground_truth",
+   "disabledTopics": [],
+   "topicColors": {
+    "/gps1": "#ff3b30",
+    "/gps_ground_truth": "#34c759",
+    "/state_estimation/geo_fix": "#0a84ff"
+   },
+   "topicConfig": {
+    "/gps1": {
+     "historyMode": "all",
+     "pointDisplayMode": "dot",
+     "pointSize": 5,
+     "order": 1
+    },
+    "/gps_ground_truth": {
+     "historyMode": "all",
+     "pointDisplayMode": "dot",
+     "pointSize": 3,
+     "order": 2
+    },
+    "/state_estimation/geo_fix": {
+     "historyMode": "all",
+     "pointDisplayMode": "dot",
+     "pointSize": 4,
+     "order": 3
+    }
+   }
+  },
+  "3D!lidar": {
+   "followTf": "base_link",
+   "fixedFrame": "map",
+   "followMode": "follow-position",
+   "scene": {
+    "backgroundColor": "#101418",
+    "transforms": {
+     "showLabel": false,
+     "axisSize": 1.0
+    }
+   },
+   "cameraState": {
+    "perspective": true,
+    "distance": 60,
+    "phi": 55,
+    "thetaOffset": 45,
+    "targetOffset": [
+     0,
+     0,
+     0
+    ],
+    "fovy": 45,
+    "near": 0.5,
+    "far": 5000
+   },
+   "topics": {
+    "/lidar_odometry/localmap_points": {
+     "visible": true,
+     "pointSize": 2,
+     "colorMode": "colormap",
+     "colorField": "z",
+     "colorMap": "turbo"
+    },
+    "/lidar1_points": {
+     "visible": false
+    },
+    "/mrpt_route_planner_node/roads": {
+     "visible": true
+    },
+    "/mrpt_route_planner_node/route": {
+     "visible": true,
+     "lineWidth": 0.3,
+     "gradient": [
+      "#34c759ff",
+      "#34c759ff"
+     ]
+    },
+    "/waypoints_path": {
+     "visible": true,
+     "lineWidth": 0.5,
+     "gradient": [
+      "#0a84ffff",
+      "#0a84ffff"
+     ]
+    },
+    "/mrpt_tps_astar_planner_node/navigation_markers": {
+     "visible": true
+    }
+   },
+   "transforms": {},
+   "publish": {
+    "type": "pose",
+    "poseTopic": "/goal_pose",
+    "pointTopic": "/clicked_point",
+    "poseEstimateTopic": "/initialpose",
+    "poseEstimateXDeviation": 0.5,
+    "poseEstimateYDeviation": 0.5,
+    "poseEstimateThetaDeviation": 0.26179939
+   }
+  },
+  "Plot!sigma": {
+   "paths": [
+    {
+     "value": "/gps1.position_covariance[0].@sqrt",
+     "enabled": true,
+     "label": "GNSS reported sigma (east) [m]",
+     "color": "#ff3b30",
+     "timestampMethod": "headerStamp"
+    },
+    {
+     "value": "/state_estimation/geo_fix.position_covariance[0].@sqrt",
+     "enabled": true,
+     "label": "MOLA fused sigma (east) [m]",
+     "color": "#0a84ff",
+     "timestampMethod": "headerStamp"
+    },
+    {
+     "value": "/state_estimation/geo_fix.position_covariance[4].@sqrt",
+     "enabled": true,
+     "label": "MOLA fused sigma (north) [m]",
+     "color": "#64d2ff",
+     "timestampMethod": "headerStamp"
+    }
+   ],
+   "xAxisVal": "timestamp",
+   "showLegend": true,
+   "legendDisplay": "floating",
+   "floatingLegendPosition": "top-right",
+   "minYValue": 0,
+   "yAxisLabel": "1-sigma [m]",
+   "showYAxisGridLines": true
+  }
+ },
+ "globalVariables": {},
+ "userNodes": {},
+ "layout": {
+  "first": "map!georef",
+  "second": {
+   "first": "3D!lidar",
+   "second": "Plot!sigma",
+   "direction": "column",
+   "splitPercentage": 65
+  },
+  "direction": "row",
+  "splitPercentage": 55
+ }
+}

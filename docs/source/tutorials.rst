@@ -20,6 +20,7 @@ Tutorials
   :caption: State estimation and sensor fusion
 
   tutorial-wheels-imu-gnss-fusion
+  tutorial-mapless-georef-mvsim
 
 
 .. toctree::
