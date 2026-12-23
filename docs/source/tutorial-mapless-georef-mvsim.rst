@@ -22,9 +22,9 @@ geo-referenced results can be checked on any web map.
 
 In the 10-minute simulated drive of this tutorial, the raw GNSS fixes are off by 2.5 m (median)
 and the displacement between fixes 10 m apart by 1 m. The MOLA geo-referenced pose converges
-in 9 s, and it is off by 2.2 m, which is the slowly varying part of the GNSS error that no
-filtering can remove, while its displacements over 10 m are off by 10 cm (median; 14 cm for the
-geo-referenced ``geo_fix``), without any map.
+in 17 s, and it is off by 2.6 m, close to the slowly varying part of the GNSS error (2.2 m) that
+no filtering can remove, while its displacements over 10 m are off by 8 cm (median; 13 cm for
+the geo-referenced ``geo_fix``), without any map.
 
 |
 
@@ -73,7 +73,7 @@ in MVSim, which can be adapted to other places in Spain:
 - **Roads**: a graph of the drivable roads and tracks, with their junctions (OpenStreetMap
   plus lanes traced on the orthophoto), used by the navigation demo of section 5.
 
-.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-route.webp
+.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-route_v2.webp
    :width: 100%
    :alt: The loop driven by the vehicle over the PNOA orthophoto of the simulated area, with the
          ground truth, the low-cost GNSS fixes and the MOLA geo-referenced pose
@@ -206,8 +206,9 @@ What each part of the MOLA command does:
 - ``MOLA_NAVSTATE_GNSS_BIAS_*``: the GNSS error is modeled as it is, a slowly varying bias
   (2 m, 120 s correlation time, estimated as extra states) plus fast noise. The simulated
   noise is 0.5 m; ``WHITE_SIGMA_XY=1.0`` replaces the horizontal sigma that the receiver
-  reports, and twice the true value gives a smoother pose (10 instead of 16 cm of error over
-  10 m). Without the bias model, the smoother would take every fix as independent, become
+  reports, and twice the true value gives a smoother pose (8-9 instead of 9-15 cm of error over
+  10 m, two runs), although the geo-reference then needs more motion to converge (17 instead of
+  8 s here). Without the bias model, the smoother would take every fix as independent, become
   overconfident after a few tens of fixes, and report sub-meter sigmas while the real error
   is meters. ``gps`` is the label of the GNSS sensor in MOLA (set by the launch file), not its
   topic.
@@ -247,9 +248,9 @@ The outputs:
 4. What to expect
 --------------------------------
 
-Once MOLA is running, the vehicle needs to move a few tens of meters before the smoother can
+Once MOLA is running, the vehicle needs to move some tens of meters before the smoother can
 tell which way the ``map`` frame points on Earth: the geo-reference converges after
-**9 s**, and ``/state_estimation/geo_fix`` starts being
+**17 s** (67 m), and ``/state_estimation/geo_fix`` starts being
 published. In Foxglove, the map panel then shows the three tracks: the raw GNSS fixes (red),
 the MOLA geo-referenced pose (blue) and the ground truth (green).
 
@@ -264,25 +265,25 @@ These are the results of a 10-minute run (just over two laps, 2.4 km), against t
      - LiDAR odometry alone
      - MOLA (fused)
    * - Global horizontal error (median / 95 %)
-     - 2.49 m / 5.5 m
+     - 2.48 m / 5.5 m
      - not geo-referenced
-     - **2.21 m / 4.4 m**
+     - **2.61 m / 4.4 m**
    * - Error of the displacement over 10 m (median)
      - 0.98 m
      - 4 cm
-     - **10 cm**
+     - **8 cm**
    * - Error of the displacement over 100 m (median)
-     - 1.88 m
+     - 1.91 m
      - 0.52 m
-     - **0.63 m**
+     - **0.58 m**
 
 The local errors of MOLA are those of its real-time pose in the ``map`` frame
 (``/state_estimation/pose``); the geo-referenced one (``geo_fix``) also follows the updates of
-the geo-reference, and its displacement error over 10 m is 14 cm. The LiDAR odometry alone is
+the geo-reference, and its displacement error over 10 m is 13 cm. The LiDAR odometry alone is
 locally the most precise, but it drifts (11 m at most over the run) and it does not know where
 on Earth it is.
 
-.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-errors.webp
+.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-errors_v2.webp
    :width: 100%
    :alt: Horizontal error vs time of the raw GNSS fixes and of the MOLA geo-referenced pose
 
@@ -297,17 +298,16 @@ The dashed line is a *centered* average, which also uses the next 15 s of fixes,
 reference, not something a real-time estimator can match at every instant: MOLA only has the
 past, and its memory of the GNSS error (its 120 s correlation time, and the stiffness of the
 odometry) makes it lag when that error changes quickly, as between minutes 6 and 9, where it
-stays about 1 m above the line. Over the whole run, both have the same median, 2.21 m. Doing
-better would need the trajectory shape held over the ~500 m driven while the GNSS error
-changes, and the odometry drift over that distance (about 0.5 %, 2.5 m) is as large as that
-error itself.
+stays about 1 m above the line. Over the whole run, its median is 2.61 m, and that of the line
+2.21 m. Doing better would need the trajectory shape held over the ~500 m driven while the GNSS
+error changes, and the odometry drift over that distance (about 0.5 %, 2.5 m) is as large as
+that error itself.
 
 The shaded band is the 95 % uncertainty that MOLA reports with each ``geo_fix``. It brackets
-the actual error 84 % of the time, not 95 %: the reported sigma (1.6 m per axis) is below the
-2 m of the simulated GNSS bias, so when that error reaches about 5 m (around minute 4) the
-actual error goes over the band.
+the actual error 94 % of the time, close to its nominal 95 %: the error only goes over it around
+minute 4, when the slowly varying GNSS error reaches about 5 m.
 
-.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-zoom.webp
+.. image:: https://mrpt.github.io/docs-assets/mola/tutorial-mapless-georef-zoom_v2.webp
    :width: 75%
    :align: center
    :alt: Close-up of 30 s of the trajectory: ground truth, GNSS fixes and MOLA geo-referenced pose
@@ -353,7 +353,7 @@ slowly varying GNSS error of that moment.
       # Terminal #4:
       ros2 launch mrpt_tutorials demo_route_planner_mvsim_farmland.launch.py
 
-  First, drive the vehicle by hand some 25 m along the road (click on the MVSim window, keys
+  First, drive the vehicle by hand some 70 m along the road (click on the MVSim window, keys
   ``w/s/a/d``): MOLA needs that much motion to estimate the azimuth from the GNSS alone, and then
   publishes the geo-reference (``Published estimated geo-reference`` in its log). The road graph
   of the world (``demo_farmland_roads.geojson`` in mvsim, in longitude/latitude) is placed with it
