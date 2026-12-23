@@ -92,7 +92,8 @@ and 5 deg): drive a few meters.
   and height, with its ENU orientation.
 - ``state_estimation/geo_fix`` (``sensor_msgs/NavSatFix``): the same position with its covariance in ENU
   (while the geo-reference is estimated, the smoother solves it jointly with the vehicle pose, so it is
-  not inflated far from the ``map`` origin); map viewers draw it directly.
+  not inflated far from the ``map`` origin; otherwise, it composes the covariances of the geo-reference and
+  of the pose); map viewers draw it directly.
 - ``state_estimation/pose`` (``nav_msgs/Odometry``): the fused pose in ``map``.
 
 A goal given in latitude/longitude can be converted to the ``map`` frame with the geo-reference

@@ -2400,31 +2400,11 @@ void BridgeROS2::publishLocalizationGeoRef(const LocalizationSourceBase::Localiz
             l.enu_position_cov ? (*l.enu_position_cov)(r, c) : robotPdfWrtEnu.cov(r, c);
       }
     }
-    // Known if the localization gives it; from the geo-reference alone, approximated;
-    // without any, unknown (rather than a perfect fix):
-    bool georefHasCov = false;
-    for (int r = 0; r < 6; r++)
-    {
-      for (int c = 0; c < 6; c++)
-      {
-        if (geoRefInfo->T_enu_to_map.cov(r, c) != 0)
-        {
-          georefHasCov = true;
-        }
-      }
-    }
-    if (l.cov || l.enu_position_cov)
-    {
-      fix.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_KNOWN;
-    }
-    else if (georefHasCov)
-    {
-      fix.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_APPROXIMATED;
-    }
-    else
-    {
-      fix.position_covariance_type = sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
-    }
+    // Known if the localization gives it; else unknown (only that of the
+    // geo-reference, it would look much better than it is):
+    fix.position_covariance_type = (l.cov || l.enu_position_cov)
+                                       ? sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_KNOWN
+                                       : sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
     pubGeoFix->publish(fix);
   }
   catch (const std::exception& e)
