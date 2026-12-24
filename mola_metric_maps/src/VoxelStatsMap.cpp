@@ -677,11 +677,12 @@ void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
 
 void VoxelStatsMap::rebuildBlocks()
 {
-  blocks_.clear();
+  blocks_map_t blocks;
   for (const auto& [idx, c] : cells_)
   {
-    blocks_[blockOf(idx)].push_back(idx);
+    blocks[blockOf(idx)].push_back(idx);
   }
+  blocks_.swap(blocks);
 }
 
 void VoxelStatsMap::insertPointsAsScan(
@@ -739,12 +740,12 @@ void VoxelStatsMap::insertPointsAsScan(
   // pointers stay valid during the parallel updates below.
   const bool prunes =
       insertionOptions.remove_cells_farther_than > 0 || insertionOptions.max_cells > 0;
-  if (!prunes)
-  {
-    blocks_.clear();
-  }
   const bool blocksInUse = prunes && (!blocks_.empty() || cells_.empty());
-  size_t     nNew        = 0;
+  // Taken out of the map while it is incomplete: if memory runs out in the
+  // middle, the next pruning finds none and builds it again.
+  blocks_map_t blocks;
+  blocks.swap(blocks_);
+  size_t nNew = 0;
   for (const auto& g : groups)
   {
     if (!cells_.try_emplace(g.idx).second)
@@ -754,8 +755,12 @@ void VoxelStatsMap::insertPointsAsScan(
     nNew++;
     if (blocksInUse)
     {
-      blocks_[blockOf(g.idx)].push_back(g.idx);
+      blocks[blockOf(g.idx)].push_back(g.idx);
     }
+  }
+  if (blocksInUse)
+  {
+    blocks_.swap(blocks);
   }
   std::vector<Cell*> cellPtrs(groups.size());
   for (size_t k = 0; k < groups.size(); k++)

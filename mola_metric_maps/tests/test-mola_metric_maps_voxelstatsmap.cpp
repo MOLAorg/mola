@@ -26,7 +26,9 @@
 #include <mrpt/serialization/CArchive.h>
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -386,7 +388,90 @@ void test_observation_pruning_serialization()
   std::cout << "test_observation_pruning_serialization: OK\n";
 }
 
-// Forgetting keeps the covariance and lowers the weight of the past.
+using index_tuple_t = std::tuple<int32_t, int32_t, int32_t>;
+
+index_tuple_t toTuple(const idx_t& i) { return {i.cx, i.cy, i.cz}; }
+
+std::set<index_tuple_t> indicesOf(const mola::VoxelStatsMap& m)
+{
+  std::set<index_tuple_t> out;
+  for (const auto& [idx, c] : m.cells())
+  {
+    out.insert(toTuple(idx));
+  }
+  return out;
+}
+
+int64_t chebyshev(const index_tuple_t& a, const index_tuple_t& b)
+{
+  return std::max(
+      {std::abs(std::get<0>(a) - std::get<0>(b)), std::abs(std::get<1>(a) - std::get<1>(b)),
+       std::abs(std::get<2>(a) - std::get<2>(b))});
+}
+
+// Removes the indices farther than maxDist from c, and returns how many.
+size_t pruneExhaustively(std::set<index_tuple_t>& indices, const index_tuple_t& c, int64_t maxDist)
+{
+  size_t removed = 0;
+  for (auto it = indices.begin(); it != indices.end();)
+  {
+    if (chebyshev(*it, c) > maxDist)
+    {
+      it = indices.erase(it);
+      removed++;
+    }
+    else
+    {
+      ++it;
+    }
+  }
+  return removed;
+}
+
+// A path that crosses the origin of the indices and comes back.
+mrpt::math::TPoint3D robotOnPath(int k)
+{
+  const double x = 90.0 * std::sin(0.08 * k) - 20.0;
+  return {x, 0.3 * x, 0.05 * x};
+}
+
+mrpt::maps::CSimplePointsMap randomScan(std::mt19937& rng, const mrpt::math::TPoint3D& robot)
+{
+  mrpt::maps::CSimplePointsMap pts;
+  for (int i = 0; i < 300; i++)
+  {
+    pts.insertPoint(
+        static_cast<float>(robot.x + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
+        static_cast<float>(robot.y + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
+        static_cast<float>(robot.z + std::uniform_real_distribution<double>(-5.0, 5.0)(rng)));
+  }
+  return pts;
+}
+
+void addIndices(
+    std::set<index_tuple_t>& indices, const mola::VoxelStatsMap& m,
+    const mrpt::maps::CSimplePointsMap& pts)
+{
+  for (size_t i = 0; i < pts.size(); i++)
+  {
+    float px = 0;
+    float py = 0;
+    float pz = 0;
+    pts.getPoint(i, px, py, pz);
+    indices.insert(toTuple(m.coordToGlobalIdx(px, py, pz)));
+  }
+}
+
+// Reads a copy of a map into another one that is in use.
+void copyBySerialization(const mola::VoxelStatsMap& from, mola::VoxelStatsMap& to)
+{
+  mrpt::io::CMemoryStream buf;
+  auto                    arch = mrpt::serialization::archiveFrom(buf);
+  arch << from;
+  buf.Seek(0);
+  arch >> to;
+}
+
 // The cells left after each scan are those of an exhaustive search, also after the
 // changes that do not go through the insertion.
 void test_pruning_vs_brute_force()
@@ -395,19 +480,7 @@ void test_pruning_vs_brute_force()
   constexpr double    EXTENT  = 60.0;
   const int64_t       maxDist = static_cast<int64_t>(std::ceil(EXTENT / 0.5));
 
-  using index_t = std::tuple<int32_t, int32_t, int32_t>;
-  std::set<index_t> expected;
-
-  const auto toTuple   = [](const auto& i) { return index_t(i.cx, i.cy, i.cz); };
-  const auto fromCells = [&]()
-  {
-    std::set<index_t> out;
-    for (const auto& [idx, c] : m.cells())
-    {
-      out.insert(toTuple(idx));
-    }
-    return out;
-  };
+  std::set<index_tuple_t> expected;
 
   std::mt19937 rng(7);
   size_t       pruned = 0;
@@ -417,64 +490,29 @@ void test_pruning_vs_brute_force()
     m.insertionOptions.remove_cells_farther_than = (k >= 60 && k < 70) ? 0.0 : EXTENT;
     m.insertionOptions.max_cells                 = (k >= 60 && k < 70) ? 0 : 1000000;
 
-    // A path that crosses the origin of the indices and comes back:
-    const double                 x = 90.0 * std::sin(0.08 * k) - 20.0;
-    const mrpt::math::TPoint3D   robot(x, 0.3 * x, 0.05 * x);
-    mrpt::maps::CSimplePointsMap pts;
-    for (int i = 0; i < 300; i++)
-    {
-      pts.insertPoint(
-          static_cast<float>(robot.x + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
-          static_cast<float>(robot.y + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
-          static_cast<float>(robot.z + std::uniform_real_distribution<double>(-5.0, 5.0)(rng)));
-    }
+    const auto robot = robotOnPath(k);
+    const auto pts   = randomScan(rng, robot);
 
-    const auto c = toTuple(m.coordToGlobalIdx(robot.x, robot.y, robot.z));
     if (m.insertionOptions.remove_cells_farther_than > 0)
     {
-      for (auto it = expected.begin(); it != expected.end();)
-      {
-        const auto far = std::max(
-            {std::abs(std::get<0>(*it) - std::get<0>(c)),
-             std::abs(std::get<1>(*it) - std::get<1>(c)),
-             std::abs(std::get<2>(*it) - std::get<2>(c))});
-        if (far > maxDist)
-        {
-          it = expected.erase(it);
-          pruned++;
-        }
-        else
-        {
-          ++it;
-        }
-      }
+      const auto c = toTuple(m.coordToGlobalIdx(robot.x, robot.y, robot.z));
+      pruned += pruneExhaustively(expected, c, maxDist);
     }
-    for (size_t i = 0; i < pts.size(); i++)
-    {
-      float px = 0;
-      float py = 0;
-      float pz = 0;
-      pts.getPoint(i, px, py, pz);
-      expected.insert(toTuple(m.coordToGlobalIdx(px, py, pz)));
-    }
+    addIndices(expected, m, pts);
     m.insertScan(pts, mrpt::poses::CPose3D::Identity(), robot);
-    ASSERT_(fromCells() == expected);
+    ASSERT_(indicesOf(m) == expected);
 
     if (k == 30)
     {
       m.transform_map_left_multiply(mrpt::poses::CPose3D(10.0, -5.0, 1.0, 0.2, 0, 0));
-      expected = fromCells();
+      expected = indicesOf(m);
     }
     if (k == 50)
     {
-      mrpt::io::CMemoryStream buf;
-      auto                    arch = mrpt::serialization::archiveFrom(buf);
-      arch << m;
-      buf.Seek(0);
       mola::VoxelStatsMap loaded;
-      arch >> loaded;
+      copyBySerialization(m, loaded);
       m = loaded;
-      ASSERT_(fromCells() == expected);
+      ASSERT_(indicesOf(m) == expected);
     }
     if (k == 80)
     {
@@ -484,13 +522,67 @@ void test_pruning_vs_brute_force()
       more.insertPoint(static_cast<float>(robot.x), static_cast<float>(robot.y), 3.0f);
       other.insertScan(more, mrpt::poses::CPose3D::Identity(), {0, 0, 0});
       m.merge_with(other);
-      expected = fromCells();
+      expected = indicesOf(m);
     }
   }
   ASSERT_GT_(pruned, 1000U);
   std::cout << "test_pruning_vs_brute_force: OK\n";
 }
 
+// The same with a limit on the number of cells only: those left are as near as the
+// last one that fits, ties included.
+void test_pruning_by_count_vs_brute_force()
+{
+  constexpr size_t MAX_CELLS = 3000;
+
+  mola::VoxelStatsMap m(0.5f);
+  m.insertionOptions.remove_cells_farther_than = 0;
+  m.insertionOptions.max_cells                 = MAX_CELLS;
+
+  std::set<index_tuple_t> expected;
+
+  std::mt19937 rng(9);
+  size_t       pruned = 0;
+  size_t       ties   = 0;
+  for (int k = 0; k < 80; k++)
+  {
+    const auto robot = robotOnPath(k);
+    const auto pts   = randomScan(rng, robot);
+
+    if (expected.size() > MAX_CELLS)
+    {
+      const auto           c = toTuple(m.coordToGlobalIdx(robot.x, robot.y, robot.z));
+      std::vector<int64_t> dists;
+      for (const auto& i : expected)
+      {
+        dists.push_back(chebyshev(i, c));
+      }
+      std::sort(dists.begin(), dists.end());
+      pruned += pruneExhaustively(expected, c, dists[MAX_CELLS - 1]);
+      ties += expected.size() - MAX_CELLS;
+    }
+    addIndices(expected, m, pts);
+    m.insertScan(pts, mrpt::poses::CPose3D::Identity(), robot);
+    ASSERT_(indicesOf(m) == expected);
+
+    if (k == 4)
+    {
+      // Still under the limit, and read into a map that had other cells:
+      ASSERT_LT_(expected.size(), MAX_CELLS);
+      mola::VoxelStatsMap used(0.5f);
+      used.insertionOptions = m.insertionOptions;
+      used.insertScan(randomScan(rng, {500.0, 0, 0}), mrpt::poses::CPose3D::Identity(), {0, 0, 0});
+      copyBySerialization(m, used);
+      m = used;
+      ASSERT_(indicesOf(m) == expected);
+    }
+  }
+  ASSERT_GT_(pruned, 1000U);
+  ASSERT_GT_(ties, 0U);
+  std::cout << "test_pruning_by_count_vs_brute_force: OK\n";
+}
+
+// Forgetting keeps the covariance and lowers the weight of the past.
 void test_max_scans_per_cell()
 {
   mola::VoxelStatsMap m(VOXEL);
@@ -1120,6 +1212,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_neighbor_fallback();
     test_observation_pruning_serialization();
     test_pruning_vs_brute_force();
+    test_pruning_by_count_vs_brute_force();
     test_max_scans_per_cell();
     test_limits_and_guards();
     test_frame_change_is_the_moved_union();

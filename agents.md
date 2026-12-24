@@ -421,8 +421,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   rule: thickness and `plane_min_ratio`), refreshed at insertion, so queries are
   pure reads. Metric covariances (m^2). Own cell, then the closest active of 26
   neighbors within one cell diagonal. Pruning as TSDF (Chebyshev extent +
-  `max_cells`), but by blocks of 64^3 cells (`blocks_`), so each insertion only
-  visits those at the border: `blocks_` must be cleared by whatever changes
+  `max_cells`), but by blocks of 64^3 cells (`blocks_`): each insertion checks the
+  distance of every block, and visits the cells of those at the border only (of all
+  of them if `max_cells` is exceeded). `blocks_` must be cleared by whatever changes
   `cells_` other than an insertion. Renders and exports active cell means. Implements
   `mp2p_icp::MetricMapMergeCapable` (a frame change, e.g. a map re-level, and
   merging): cells move by their statistics, are re-binned by their moved mean,
