@@ -218,7 +218,7 @@ What each part of the MOLA command does:
   never get below.
 - ``MOLA_NAVSTATE_SIGMA_INTEGRATOR_*``: how tightly the velocity of the vehicle is tied to its
   poses (1.0 by default). Tighter, the velocity used to predict the pose between scans is
-  better, and the published pose has half as many jumps of more than 5 cm.
+  better, and the published pose has less than half as many jumps of more than 5 cm.
 - ``MOLA_ODOM_*``: the wheel odometry enters with its own motion model, deliberately loose
   (15 % of the distance traveled, 30 % of the turned angle), so its scale and heading errors
   do not bias the LiDAR odometry. It still bridges the time between LiDAR scans and, being
@@ -353,7 +353,7 @@ slowly varying GNSS error of that moment.
       # Terminal #4:
       ros2 launch mrpt_tutorials demo_route_planner_mvsim_farmland.launch.py
 
-  First, drive the vehicle by hand some 70 m along the road (click on the MVSim window, keys
+  First, drive the vehicle by hand some 40 to 70 m along the road (click on the MVSim window, keys
   ``w/s/a/d``): MOLA needs that much motion to estimate the azimuth from the GNSS alone, and then
   publishes the geo-reference (``Published estimated geo-reference`` in its log). The road graph
   of the world (``demo_farmland_roads.geojson`` in mvsim, in longitude/latitude) is placed with it
@@ -362,11 +362,11 @@ slowly varying GNSS error of that moment.
   and the vehicle turns around with a three-point turn if needed.
 
   The vehicle drives where MOLA believes it is, so its lane keeping is as good as the global
-  estimate: with this low-cost GNSS, 1.3 to 2.4 m off its lane (median, three runs), so it often
+  estimate: with this low-cost GNSS, 1.2 to 2.0 m off its lane (median, three runs), so it often
   drives on the shoulder or in the other lane. Lane-level driving needs a better GNSS (e.g. RTK), a
   map, or a road detector: with any detector publishing road center points
   (``road_center_topic:=``), the route planner aligns the road graph with what the camera sees, and
-  the lane error drops to 0.5-0.65 m (median, three runs). ``lidar_obstacles:=True`` also makes the
+  the lane error drops to 0.6-0.7 m (median, three runs). ``lidar_obstacles:=True`` also makes the
   vehicle avoid, or stop in front of, what its LiDAR sees (best with the road detector: meters of
   localization error may otherwise stop it in front of the trees beside the road).
 - **Drive yourself**: with ``MVSIM_DEMO_TRAJECTORY=0`` and without the navigation above, click on
