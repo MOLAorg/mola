@@ -33,6 +33,8 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -385,6 +387,110 @@ void test_observation_pruning_serialization()
 }
 
 // Forgetting keeps the covariance and lowers the weight of the past.
+// The cells left after each scan are those of an exhaustive search, also after the
+// changes that do not go through the insertion.
+void test_pruning_vs_brute_force()
+{
+  mola::VoxelStatsMap m(0.5f);
+  constexpr double    EXTENT  = 60.0;
+  const int64_t       maxDist = static_cast<int64_t>(std::ceil(EXTENT / 0.5));
+
+  using index_t = std::tuple<int32_t, int32_t, int32_t>;
+  std::set<index_t> expected;
+
+  const auto toTuple   = [](const auto& i) { return index_t(i.cx, i.cy, i.cz); };
+  const auto fromCells = [&]()
+  {
+    std::set<index_t> out;
+    for (const auto& [idx, c] : m.cells())
+    {
+      out.insert(toTuple(idx));
+    }
+    return out;
+  };
+
+  std::mt19937 rng(7);
+  size_t       pruned = 0;
+  for (int k = 0; k < 120; k++)
+  {
+    // Off, for a while, and on again:
+    m.insertionOptions.remove_cells_farther_than = (k >= 60 && k < 70) ? 0.0 : EXTENT;
+    m.insertionOptions.max_cells                 = (k >= 60 && k < 70) ? 0 : 1000000;
+
+    // A path that crosses the origin of the indices and comes back:
+    const double                 x = 90.0 * std::sin(0.08 * k) - 20.0;
+    const mrpt::math::TPoint3D   robot(x, 0.3 * x, 0.05 * x);
+    mrpt::maps::CSimplePointsMap pts;
+    for (int i = 0; i < 300; i++)
+    {
+      pts.insertPoint(
+          static_cast<float>(robot.x + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
+          static_cast<float>(robot.y + std::uniform_real_distribution<double>(-70.0, 70.0)(rng)),
+          static_cast<float>(robot.z + std::uniform_real_distribution<double>(-5.0, 5.0)(rng)));
+    }
+
+    const auto c = toTuple(m.coordToGlobalIdx(robot.x, robot.y, robot.z));
+    if (m.insertionOptions.remove_cells_farther_than > 0)
+    {
+      for (auto it = expected.begin(); it != expected.end();)
+      {
+        const auto far = std::max(
+            {std::abs(std::get<0>(*it) - std::get<0>(c)),
+             std::abs(std::get<1>(*it) - std::get<1>(c)),
+             std::abs(std::get<2>(*it) - std::get<2>(c))});
+        if (far > maxDist)
+        {
+          it = expected.erase(it);
+          pruned++;
+        }
+        else
+        {
+          ++it;
+        }
+      }
+    }
+    for (size_t i = 0; i < pts.size(); i++)
+    {
+      float px = 0;
+      float py = 0;
+      float pz = 0;
+      pts.getPoint(i, px, py, pz);
+      expected.insert(toTuple(m.coordToGlobalIdx(px, py, pz)));
+    }
+    m.insertScan(pts, mrpt::poses::CPose3D::Identity(), robot);
+    ASSERT_(fromCells() == expected);
+
+    if (k == 30)
+    {
+      m.transform_map_left_multiply(mrpt::poses::CPose3D(10.0, -5.0, 1.0, 0.2, 0, 0));
+      expected = fromCells();
+    }
+    if (k == 50)
+    {
+      mrpt::io::CMemoryStream buf;
+      auto                    arch = mrpt::serialization::archiveFrom(buf);
+      arch << m;
+      buf.Seek(0);
+      mola::VoxelStatsMap loaded;
+      arch >> loaded;
+      m = loaded;
+      ASSERT_(fromCells() == expected);
+    }
+    if (k == 80)
+    {
+      mola::VoxelStatsMap          other(0.5f);
+      mrpt::maps::CSimplePointsMap more;
+      more.insertPoint(500.0f, 0.0f, 0.0f);  // far, for the next pruning
+      more.insertPoint(static_cast<float>(robot.x), static_cast<float>(robot.y), 3.0f);
+      other.insertScan(more, mrpt::poses::CPose3D::Identity(), {0, 0, 0});
+      m.merge_with(other);
+      expected = fromCells();
+    }
+  }
+  ASSERT_GT_(pruned, 1000U);
+  std::cout << "test_pruning_vs_brute_force: OK\n";
+}
+
 void test_max_scans_per_cell()
 {
   mola::VoxelStatsMap m(VOXEL);
@@ -1013,6 +1119,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_maturity();
     test_neighbor_fallback();
     test_observation_pruning_serialization();
+    test_pruning_vs_brute_force();
     test_max_scans_per_cell();
     test_limits_and_guards();
     test_frame_change_is_the_moved_union();

@@ -468,6 +468,7 @@ void VoxelStatsMap::setVoxelProperties(float voxel_size)
 void VoxelStatsMap::internal_clear()
 {
   cells_.clear();
+  blocks_.clear();
   scans_inserted_ = 0;
   invalidateCaches();
 }
@@ -562,6 +563,38 @@ void VoxelStatsMap::updateModel(const global_index3d_t& idx, Cell& c) const
 // Insertion
 // =====================================
 
+namespace
+{
+// Cells per side of a block of VoxelStatsMap::blocks_, as a power of two.
+constexpr int BLOCK_BITS = 6;
+
+using cell_index_t = index3d_t<int32_t>;
+
+cell_index_t blockOf(const cell_index_t& i)
+{
+  return cell_index_t(i.cx >> BLOCK_BITS, i.cy >> BLOCK_BITS, i.cz >> BLOCK_BITS);
+}
+
+// Chebyshev distances from a cell to the nearest and the farthest cells of a block.
+std::pair<int64_t, int64_t> blockDistances(const cell_index_t& block, const cell_index_t& cell)
+{
+  constexpr int64_t SIDE     = int64_t(1) << BLOCK_BITS;
+  int64_t           nearest  = 0;
+  int64_t           farthest = 0;
+
+  const std::pair<int32_t, int32_t> axes[] = {
+      {block.cx, cell.cx}, {block.cy, cell.cy}, {block.cz, cell.cz}};
+  for (const auto& [b, c] : axes)
+  {
+    const int64_t toFirst = static_cast<int64_t>(b) * SIDE - c;
+    const int64_t toLast  = toFirst + SIDE - 1;
+    nearest               = std::max({nearest, toFirst, -toLast});
+    farthest              = std::max({farthest, std::abs(toFirst), std::abs(toLast)});
+  }
+  return {nearest, farthest};
+}
+}  // namespace
+
 void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
 {
   const bool byExtent = insertionOptions.remove_cells_farther_than > 0;
@@ -605,16 +638,49 @@ void VoxelStatsMap::pruneFarCells(const mrpt::math::TPoint3D& robotPosition)
     maxDist = std::min(maxDist, dists[last]);
   }
 
-  for (auto it = cells_.begin(); it != cells_.end();)
+  if (blocks_.empty())
   {
-    if (chebyshev(it->first) > maxDist)
+    rebuildBlocks();
+  }
+  for (auto it = blocks_.begin(); it != blocks_.end();)
+  {
+    const auto [nearest, farthest] = blockDistances(it->first, center);
+    if (farthest <= maxDist)
     {
-      it = cells_.erase(it);
+      ++it;
+      continue;
+    }
+    auto&  indices = it.value();
+    size_t kept    = 0;
+    for (const auto& idx : indices)
+    {
+      if (nearest <= maxDist && chebyshev(idx) <= maxDist)
+      {
+        indices[kept++] = idx;
+      }
+      else
+      {
+        cells_.erase(idx);
+      }
+    }
+    indices.resize(kept);
+    if (indices.empty())
+    {
+      it = blocks_.erase(it);
     }
     else
     {
       ++it;
     }
+  }
+}
+
+void VoxelStatsMap::rebuildBlocks()
+{
+  blocks_.clear();
+  for (const auto& [idx, c] : cells_)
+  {
+    blocks_[blockOf(idx)].push_back(idx);
   }
 }
 
@@ -671,10 +737,25 @@ void VoxelStatsMap::insertPointsAsScan(
 
   // 2/3: create the new cells. Nothing is inserted after this, so the cell
   // pointers stay valid during the parallel updates below.
-  size_t nNew = 0;
+  const bool prunes =
+      insertionOptions.remove_cells_farther_than > 0 || insertionOptions.max_cells > 0;
+  if (!prunes)
+  {
+    blocks_.clear();
+  }
+  const bool blocksInUse = prunes && (!blocks_.empty() || cells_.empty());
+  size_t     nNew        = 0;
   for (const auto& g : groups)
   {
-    nNew += cells_.try_emplace(g.idx).second ? 1 : 0;
+    if (!cells_.try_emplace(g.idx).second)
+    {
+      continue;
+    }
+    nNew++;
+    if (blocksInUse)
+    {
+      blocks_[blockOf(g.idx)].push_back(g.idx);
+    }
   }
   std::vector<Cell*> cellPtrs(groups.size());
   for (size_t k = 0; k < groups.size(); k++)
@@ -906,6 +987,7 @@ void VoxelStatsMap::transform_map_left_multiply(const mrpt::poses::CPose3D& b)
   cells_map_t moved = movedCells(cells_, b);
   updateDirtyModels(moved);
   cells_.swap(moved);
+  blocks_.clear();
   invalidateCaches();
 }
 
@@ -941,6 +1023,7 @@ void VoxelStatsMap::merge_with(
   // The commit. Only running out of memory can interrupt it (the table may
   // grow), which leaves part of the merge in.
   invalidateCaches();
+  blocks_.clear();
   for (const auto& [idx, c] : moved)
   {
     cells_.insert_or_assign(idx, c);

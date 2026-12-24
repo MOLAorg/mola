@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mola
 {
@@ -430,6 +431,13 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
 
   cells_map_t cells_;
 
+  /// The indices of `cells_`, by cubic blocks of cells, so pruning the far ones
+  /// only visits the blocks at the border. Kept up to date by the insertion of
+  /// scans; empty, to be built again when needed, after any other change.
+  using blocks_map_t =
+      tsl::robin_map<global_index3d_t, std::vector<global_index3d_t>, index3d_hash<int32_t>>;
+  blocks_map_t blocks_;
+
   uint32_t scans_inserted_ = 0;
 
   mutable mrpt::maps::CSimplePointsMap::Ptr cachedPoints_;
@@ -441,6 +449,9 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
 
   /// Recomputes the model of a cell from its statistics.
   void updateModel(const global_index3d_t& idx, Cell& c) const;
+
+  /// Builds `blocks_` from `cells_`.
+  void rebuildBlocks();
 
   /// Removes cells far from the robot, see TInsertionOptions.
   void pruneFarCells(const mrpt::math::TPoint3D& robotPosition);
