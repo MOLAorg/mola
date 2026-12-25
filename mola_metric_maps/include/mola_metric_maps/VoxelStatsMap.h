@@ -19,6 +19,7 @@
 #pragma once
 
 #include <mola_metric_maps/OptionsCapable.h>
+#include <mola_metric_maps/StableHashMap.h>
 #include <mola_metric_maps/index3d_t.h>
 #include <mp2p_icp/MetricMapMergeCapable.h>
 #include <mp2p_icp/NearestCellCapable.h>
@@ -211,7 +212,7 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
     }
   };
 
-  using cells_map_t = tsl::robin_map<global_index3d_t, Cell, index3d_hash<int32_t>>;
+  using cells_map_t = StableHashMap<global_index3d_t, Cell, index3d_hash<int32_t>>;
 
   /** The statistics of one cell, in the map frame. */
   struct CellStats
