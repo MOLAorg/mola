@@ -414,6 +414,11 @@ void IncrementalPointCloud::reserve(std::size_t newLength)
 
   CGenericPointsMap::reserve(newLength);
 
+  // Also the covariance caches, or their growth would copy them in the middle
+  // of an insertion:
+  cov_.reserve(m_x.capacity());
+  cov_valid_.reserve(m_x.capacity());
+
   if (index_) refreshPointBuffers();
 }
 
