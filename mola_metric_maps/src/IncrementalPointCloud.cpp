@@ -587,14 +587,47 @@ void IncrementalPointCloud::dropAppendedPointsNearExisting(std::size_t firstAppe
   const auto minDistSqr =
       static_cast<float>(mrpt::square(creationOptions.min_distance_between_points));
 
-  // Compacts the kept points towards the start of the appended range:
-  std::size_t kept = firstAppended;
-  for (std::size_t i = firstAppended; i < n; i++)
+  // The appended points are not in the index yet, so each one is independent
+  // of the others:
+  std::vector<uint8_t> isNearExisting(n - firstAppended, 0);
+
+  const auto lambdaCheck = [&](std::size_t i)
   {
     const float q[3] = {m_x[i], m_y[i], m_z[i]};
     uint32_t    idx  = 0;
     float       dSqr = 0;
-    if (index_->knnSearchWithinRadius(q, 1, minDistSqr, &idx, &dSqr) != 0)
+    isNearExisting[i - firstAppended] =
+        static_cast<uint8_t>(index_->knnSearchWithinRadius(q, 1, minDistSqr, &idx, &dSqr) != 0);
+  };
+
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+  // Isolated, since the map mutex is held: see ensureCovariancesFor().
+  constexpr std::size_t GRAIN_SIZE = 256;
+  tbb::this_task_arena::isolate(
+      [&]
+      {
+        tbb::parallel_for(
+            tbb::blocked_range<std::size_t>(firstAppended, n, GRAIN_SIZE),
+            [&](const tbb::blocked_range<std::size_t>& r)
+            {
+              for (std::size_t i = r.begin(); i < r.end(); i++)
+              {
+                lambdaCheck(i);
+              }
+            });
+      });
+#else
+  for (std::size_t i = firstAppended; i < n; i++)
+  {
+    lambdaCheck(i);
+  }
+#endif
+
+  // Compacts the kept points towards the start of the appended range:
+  std::size_t kept = firstAppended;
+  for (std::size_t i = firstAppended; i < n; i++)
+  {
+    if (isNearExisting[i - firstAppended] != 0)
     {
       continue;  // an existing point is close enough
     }
