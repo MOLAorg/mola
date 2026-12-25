@@ -722,23 +722,68 @@ class VoxelHashIndex : public IncrementalKDTree
       return 0;
     }
 
+    if (k > KnnState::MAX_K)
+    {
+      return knnOfMany(q, k, maxDistSqr, outIndices, outDistsSqr);
+    }
+
     KnnState state;
-    state.k     = k;
-    state.bound = maxDistSqr;  // the k-th distance once k are found
-    state.slots = outIndices;
-    state.dists = outDistsSqr;
+    state.k = k;
+    state.reset(maxDistSqr);
 
     const auto visit = [&](const Voxel& v)
     { scanGroups_(v.pts.groups().data(), v.pts.groups().size(), q, state); };
-
-    const auto restart = [&]()
-    {
-      state.found = 0;
-      state.bound = maxDistSqr;
-    };
+    const auto restart = [&]() { state.reset(maxDistSqr); };
 
     search(q, std::sqrt(static_cast<double>(maxDistSqr)), state.bound, visit, restart);
+
+    std::copy_n(state.slots + KnnState::PADDING, state.found, outIndices);
+    std::copy_n(state.dists + KnnState::PADDING, state.found, outDistsSqr);
     return state.found;
+  }
+
+  /// knn() for a number of neighbors above the limit of KnnState.
+  std::size_t knnOfMany(
+      const float q[3], std::size_t k, float maxDistSqr, uint32_t* outIndices,
+      float* outDistsSqr) const
+  {
+    std::size_t found = 0;
+    float       bound = maxDistSqr;  // the k-th distance once k are found
+
+    const auto visit = [&](const Voxel& v)
+    {
+      for (std::size_t i = 0; i < v.pts.size(); i++)
+      {
+        const Entry e  = v.pts.get(i);
+        const float d2 = sqrDist(e, q);
+        if (!(d2 < bound))
+        {
+          continue;
+        }
+        // Sorted insertion, after any equal distance. When full, the last one
+        // drops out.
+        std::size_t j = found < k ? found++ : k - 1;
+        while (j > 0 && outDistsSqr[j - 1] > d2)
+        {
+          outDistsSqr[j] = outDistsSqr[j - 1];
+          outIndices[j]  = outIndices[j - 1];
+          j--;
+        }
+        outDistsSqr[j] = d2;
+        outIndices[j]  = e.slot;
+        if (found == k)
+        {
+          bound = outDistsSqr[k - 1];
+        }
+      }
+    };
+    const auto restart = [&]()
+    {
+      found = 0;
+      bound = maxDistSqr;
+    };
+    search(q, std::sqrt(static_cast<double>(maxDistSqr)), bound, visit, restart);
+    return found;
   }
 };
 }  // namespace

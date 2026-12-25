@@ -17,55 +17,77 @@
  * @date   Dec 25, 2026
  */
 
+#include <limits>
+
 #include "VoxelPointGroup.h"
 
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 
+using namespace mola::internal;
+
+namespace
+{
+constexpr std::size_t N = VoxelPointGroup::SIZE;
+
+/// Sorted insertion, after any equal distance. When full, the last one drops out.
+void addNeighbor(KnnState& s, uint32_t slot, float d2)
+{
+  float*    dists = s.dists + KnnState::PADDING;
+  uint32_t* slots = s.slots + KnnState::PADDING;
+
+  std::size_t j = s.found < s.k ? s.found++ : s.k - 1;
+  while (j > 0 && dists[j - 1] > d2)
+  {
+    dists[j] = dists[j - 1];
+    slots[j] = slots[j - 1];
+    j--;
+  }
+  dists[j] = d2;
+  slots[j] = slot;
+  if (s.found == s.k)
+  {
+    s.bound = dists[s.k - 1];
+  }
+}
+}  // namespace
+
+void KnnState::reset(float maxSquaredDistance)
+{
+  found = 0;
+  bound = maxSquaredDistance;
+  for (std::size_t i = 0; i < PADDING + k + PADDING; i++)
+  {
+    dists[i] = std::numeric_limits<float>::infinity();
+    slots[i] = 0;
+  }
+}
+
 void mola::internal::scanGroups_generic(
     const VoxelPointGroup* groups, std::size_t n, const float q[3], KnnState& state)
 {
-  constexpr std::size_t N = VoxelPointGroup::SIZE;
-
   alignas(16) float d2[N];
-
-#if defined(__SSE2__)
-  const __m128 qx = _mm_set1_ps(q[0]);
-  const __m128 qy = _mm_set1_ps(q[1]);
-  const __m128 qz = _mm_set1_ps(q[2]);
-#endif
 
   for (std::size_t g = 0; g < n; g++)
   {
     const VoxelPointGroup& p = groups[g];
 
-#if defined(__SSE2__)
-    const auto half = [&](std::size_t first)
-    {
-      const __m128 dx = _mm_sub_ps(_mm_load_ps(p.x + first), qx);
-      const __m128 dy = _mm_sub_ps(_mm_load_ps(p.y + first), qy);
-      const __m128 dz = _mm_sub_ps(_mm_load_ps(p.z + first), qz);
-      return _mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy)), _mm_mul_ps(dz, dz));
-    };
-    const __m128 lo    = half(0);
-    const __m128 hi    = half(4);
-    const __m128 bound = _mm_set1_ps(state.bound);
-    const int    near =
-        _mm_movemask_ps(_mm_cmplt_ps(lo, bound)) | (_mm_movemask_ps(_mm_cmplt_ps(hi, bound)) << 4);
-    if (near == 0)
-    {
-      continue;
-    }
-    _mm_store_ps(d2, lo);
-    _mm_store_ps(d2 + 4, hi);
-#else
+    // Vectorized by the compiler with the baseline instructions of each architecture:
     for (std::size_t i = 0; i < N; i++)
     {
       const float dx = p.x[i] - q[0];
       const float dy = p.y[i] - q[1];
       const float dz = p.z[i] - q[2];
       d2[i]          = dx * dx + dy * dy + dz * dz;
+    }
+#if defined(__SSE2__)
+    // Most groups have no point close enough:
+    const __m128 bound = _mm_set1_ps(state.bound);
+    if (_mm_movemask_ps(_mm_or_ps(
+            _mm_cmplt_ps(_mm_load_ps(d2), bound), _mm_cmplt_ps(_mm_load_ps(d2 + 4), bound))) == 0)
+    {
+      continue;
     }
 #endif
     for (std::size_t i = 0; i < N; i++)

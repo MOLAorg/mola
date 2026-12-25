@@ -43,33 +43,23 @@ struct alignas(32) VoxelPointGroup
  *  order in which they were found. */
 struct KnnState
 {
-  std::size_t k     = 0;
+  /// Largest `k` supported.
+  static constexpr std::size_t MAX_K = 64;
+
+  /// Elements before the first one and after the last one which may be read, or
+  /// written with values of no interest.
+  static constexpr std::size_t PADDING = VoxelPointGroup::SIZE;
+
+  std::size_t k     = 0;  //!< from 1 to MAX_K
   std::size_t found = 0;
   float       bound = 0;  //!< only points closer than this are of interest
-  uint32_t*   slots = nullptr;
-  float*      dists = nullptr;
-};
 
-namespace  // one copy per translation unit, on purpose: see the note above
-{
-inline void addNeighbor(KnnState& s, uint32_t slot, float d2)
-{
-  // When full, the last one drops out.
-  std::size_t j = s.found < s.k ? s.found++ : s.k - 1;
-  while (j > 0 && s.dists[j - 1] > d2)
-  {
-    s.dists[j] = s.dists[j - 1];
-    s.slots[j] = s.slots[j - 1];
-    j--;
-  }
-  s.dists[j] = d2;
-  s.slots[j] = slot;
-  if (s.found == s.k)
-  {
-    s.bound = s.dists[s.k - 1];
-  }
-}
-}  // namespace
+  /// The elements not in use hold an infinite distance. Set by reset().
+  alignas(32) float dists[PADDING + MAX_K + PADDING];
+  alignas(32) uint32_t slots[PADDING + MAX_K + PADDING];
+
+  void reset(float maxSquaredDistance);
+};
 
 /** Updates `state` with the points of `n` groups, in their order: the outcome is
  *  that of testing one point after another. Squared distances are evaluated in
