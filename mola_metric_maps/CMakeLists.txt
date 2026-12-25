@@ -90,6 +90,8 @@ list(APPEND LIB_SRCS
   src/IncrementalKDTree.cpp
   src/IncrementalPointCloud.cpp
   src/VoxelHashIndex.cpp
+  src/VoxelPointGroup_avx.cpp
+  src/VoxelPointGroup_generic.cpp
 )
 list(APPEND LIB_PUBLIC_HDRS
   include/mola_metric_maps/IncrementalPointCloud.h
@@ -143,6 +145,21 @@ target_compile_definitions(${PROJECT_NAME}
 if(nanoflann_VERSION VERSION_GREATER_EQUAL 1.11)
   target_compile_definitions(${PROJECT_NAME}
     PUBLIC MOLA_METRIC_MAPS_HAS_INCREMENTAL_KDTREE_BAKE)
+endif()
+
+# Kernels for processors with AVX, selected at run time. Only their own source file is
+# built with that instruction set, so the library still runs on any amd64 processor.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  if(MSVC)
+    set(_mola_mm_avx_flag "/arch:AVX")
+  else()
+    set(_mola_mm_avx_flag "-mavx")
+  endif()
+  set_source_files_properties(src/VoxelPointGroup_avx.cpp PROPERTIES
+    COMPILE_OPTIONS "${_mola_mm_avx_flag}"
+    COMPILE_DEFINITIONS "MOLA_METRIC_MAPS_HAS_AVX")
+  set_property(SOURCE src/VoxelHashIndex.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "MOLA_METRIC_MAPS_HAS_AVX")
 endif()
 
 # nanoflann is deliberately NOT linked as a target, and its header is NOT

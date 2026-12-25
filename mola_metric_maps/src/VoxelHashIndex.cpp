@@ -35,6 +35,7 @@
 #include "VoxelHashIndex.h"
 
 #include <mola_metric_maps/index3d_t.h>
+#include <mrpt/core/cpu.h>
 #include <tsl/robin_map.h>
 
 #include <algorithm>
@@ -45,9 +46,13 @@
 #include <string>
 #include <vector>
 
+#include "VoxelPointGroup.h"
+
 namespace
 {
 using mola::internal::IncrementalKDTree;
+using mola::internal::KnnState;
+using mola::internal::VoxelPointGroup;
 using voxel_key_t = mola::index3d_t<int32_t>;
 
 /** Points farther than this many voxels from the origin along any axis are not
@@ -62,6 +67,17 @@ constexpr double MAX_ABS_CELL = 1073741824.0;
  *  shrunk by this factor before pruning.
  */
 constexpr double PRUNE_SHRINK = 1.0 - 1e-6;
+
+mola::internal::scan_groups_t selectScanGroups()
+{
+#if defined(MOLA_METRIC_MAPS_HAS_AVX)
+  if (mrpt::cpu::supports(mrpt::cpu::feature::AVX))
+  {
+    return &mola::internal::scanGroups_avx;
+  }
+#endif
+  return &mola::internal::scanGroups_generic;
+}
 
 class VoxelHashIndex : public IncrementalKDTree
 {
@@ -133,15 +149,15 @@ class VoxelHashIndex : public IncrementalKDTree
       return;
     }
     const uint32_t vi  = it->second;
-    auto&          pts = voxels_[vi].pts;
+    PointList&     pts = voxels_[vi].pts;
     for (std::size_t k = 0; k < pts.size(); k++)
     {
-      if (pts[k].slot != index)
+      if (pts.slot(k) != index)
       {
         continue;
       }
-      pts[k] = pts.back();
-      pts.pop_back();
+      pts.set(k, pts.get(pts.size() - 1));
+      pts.truncate(pts.size() - 1);
       removed_.push_back(index);
       live_--;
       if (pts.empty())
@@ -158,7 +174,7 @@ class VoxelHashIndex : public IncrementalKDTree
     std::vector<voxel_key_t> emptied;
     for (const auto& [key, vi] : key2voxel_)
     {
-      auto&         pts  = voxels_[vi].pts;
+      PointList&    pts  = voxels_[vi].pts;
       const int64_t c[3] = {key.cx, key.cy, key.cz};
 
       // Any point of the voxel lies within its box widened by the slack:
@@ -178,14 +194,15 @@ class VoxelHashIndex : public IncrementalKDTree
 
       // Same rule as the k-d tree: keep minCorner <= p <= maxCorner.
       std::size_t kept = 0;
-      for (const Entry& e : pts)
+      for (std::size_t k = 0; k < pts.size(); k++)
       {
-        const bool inside = !allOut && e.x >= minCorner[0] && e.x <= maxCorner[0] &&
+        const Entry e      = pts.get(k);
+        const bool  inside = !allOut && e.x >= minCorner[0] && e.x <= maxCorner[0] &&
                             e.y >= minCorner[1] && e.y <= maxCorner[1] && e.z >= minCorner[2] &&
                             e.z <= maxCorner[2];
         if (inside)
         {
-          pts[kept++] = e;
+          pts.set(kept++, e);
         }
         else
         {
@@ -193,7 +210,7 @@ class VoxelHashIndex : public IncrementalKDTree
           live_--;
         }
       }
-      pts.resize(kept);
+      pts.truncate(kept);
       if (kept == 0)
       {
         emptied.push_back(key);
@@ -259,9 +276,9 @@ class VoxelHashIndex : public IncrementalKDTree
     out.reserve(out.size() + live_);
     for (const Voxel& v : voxels_)
     {
-      for (const Entry& e : v.pts)
+      for (std::size_t k = 0; k < v.pts.size(); k++)
       {
-        out.push_back(e.slot);
+        out.push_back(v.pts.slot(k));
       }
     }
   }
@@ -305,8 +322,9 @@ class VoxelHashIndex : public IncrementalKDTree
 
     const auto visit = [&](const Voxel& v)
     {
-      for (const Entry& e : v.pts)
+      for (std::size_t k = 0; k < v.pts.size(); k++)
       {
+        const Entry e  = v.pts.get(k);
         const float d2 = sqrDist(e, query);
         if (d2 < radiusSqr)
         {
@@ -332,11 +350,73 @@ class VoxelHashIndex : public IncrementalKDTree
     uint32_t slot;
   };
 
+  /// The points of a voxel, stored by groups.
+  class PointList
+  {
+   public:
+    [[nodiscard]] std::size_t size() const { return size_; }
+    [[nodiscard]] bool        empty() const { return size_ == 0; }
+
+    [[nodiscard]] const std::vector<VoxelPointGroup>& groups() const { return groups_; }
+
+    [[nodiscard]] uint32_t slot(std::size_t i) const { return groups_[i / N].slot[i % N]; }
+
+    [[nodiscard]] Entry get(std::size_t i) const
+    {
+      const VoxelPointGroup& g = groups_[i / N];
+      const std::size_t      j = i % N;
+      return {g.x[j], g.y[j], g.z[j], g.slot[j]};
+    }
+
+    void set(std::size_t i, const Entry& e)
+    {
+      VoxelPointGroup&  g = groups_[i / N];
+      const std::size_t j = i % N;
+      g.x[j]              = e.x;
+      g.y[j]              = e.y;
+      g.z[j]              = e.z;
+      g.slot[j]           = e.slot;
+    }
+
+    void push_back(const Entry& e)
+    {
+      if (size_ % N == 0)
+      {
+        VoxelPointGroup& g = groups_.emplace_back();
+        std::fill_n(g.x, N, NO_POINT);
+        std::fill_n(g.y, N, NO_POINT);
+        std::fill_n(g.z, N, NO_POINT);
+        std::fill_n(g.slot, N, 0U);
+      }
+      set(size_++, e);
+    }
+
+    /// Drops the points from the n-th on.
+    void truncate(std::size_t n)
+    {
+      groups_.resize((n + N - 1) / N);
+      for (std::size_t i = n; i < std::min(size_, groups_.size() * N); i++)
+      {
+        set(i, {NO_POINT, NO_POINT, NO_POINT, 0});
+      }
+      size_ = n;
+    }
+
+   private:
+    static constexpr std::size_t N        = VoxelPointGroup::SIZE;
+    static constexpr float       NO_POINT = std::numeric_limits<float>::quiet_NaN();
+
+    std::vector<VoxelPointGroup> groups_;
+    std::size_t                  size_ = 0;
+  };
+
   struct Voxel
   {
-    voxel_key_t        key;
-    std::vector<Entry> pts;
+    voxel_key_t key;
+    PointList   pts;
   };
+
+  const mola::internal::scan_groups_t scanGroups_ = selectScanGroups();
 
   const double size_;
   /// Bucketing a point divides in double, so it can land in a voxel whose
@@ -511,7 +591,7 @@ class VoxelHashIndex : public IncrementalKDTree
   void dropVoxel(const voxel_key_t& key, uint32_t vi)
   {
     key2voxel_.erase(key);
-    voxels_[vi].pts.clear();
+    voxels_[vi].pts.truncate(0);
     freeVoxels_.push_back(vi);
   }
 
@@ -642,43 +722,23 @@ class VoxelHashIndex : public IncrementalKDTree
       return 0;
     }
 
-    std::size_t found = 0;
-    float       bound = maxDistSqr;  // the k-th distance once k are found
+    KnnState state;
+    state.k     = k;
+    state.bound = maxDistSqr;  // the k-th distance once k are found
+    state.slots = outIndices;
+    state.dists = outDistsSqr;
 
     const auto visit = [&](const Voxel& v)
-    {
-      for (const Entry& e : v.pts)
-      {
-        const float d2 = sqrDist(e, q);
-        if (!(d2 < bound))
-        {
-          continue;
-        }
-        // Sorted insertion, after any equal distance (as nanoflann does). When
-        // full, the last one drops out.
-        std::size_t j = found < k ? found++ : k - 1;
-        while (j > 0 && outDistsSqr[j - 1] > d2)
-        {
-          outDistsSqr[j] = outDistsSqr[j - 1];
-          outIndices[j]  = outIndices[j - 1];
-          j--;
-        }
-        outDistsSqr[j] = d2;
-        outIndices[j]  = e.slot;
-        if (found == k)
-        {
-          bound = outDistsSqr[k - 1];
-        }
-      }
-    };
+    { scanGroups_(v.pts.groups().data(), v.pts.groups().size(), q, state); };
+
     const auto restart = [&]()
     {
-      found = 0;
-      bound = maxDistSqr;
+      state.found = 0;
+      state.bound = maxDistSqr;
     };
 
-    search(q, std::sqrt(static_cast<double>(maxDistSqr)), bound, visit, restart);
-    return found;
+    search(q, std::sqrt(static_cast<double>(maxDistSqr)), state.bound, visit, restart);
+    return state.found;
   }
 };
 }  // namespace
