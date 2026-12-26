@@ -31,6 +31,7 @@
 #include <mrpt/system/filesystem.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 
@@ -211,6 +212,10 @@ void test_queries_against_brute_force(mola::PointIndexType type, bool async)
         static_cast<float>(rng.drawUniform(-20.0, 20.0))};
 
     checkQueryAgainstReference(map, *ref, q, 4.0f);
+
+    // Numbers of neighbors around the sizes at which an index may switch methods:
+    constexpr std::array<size_t, 6> KNNS = {1, 8, 9, 64, 65, 150};
+    checkQueryAgainstReference(map, *ref, q, 4.0f, KNNS[trial % KNNS.size()]);
   }
 }
 
