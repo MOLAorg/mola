@@ -97,6 +97,10 @@ class ViewDirectionTest
     }
 
     const bool zIsUp = mode_ == ViewDirectionFilter::SurfaceSideGravityAligned;
+    if (!zIsUp && mustBeSameSide(vQuery, vMap))
+    {
+      return false;
+    }
     return covMap != nullptr && seenFromOppositeSides(*covMap, vQuery, vMap, zIsUp) && isFlat();
   }
 
@@ -104,6 +108,20 @@ class ViewDirectionTest
   [[nodiscard]] bool rejects(const Eigen::Vector3f& vQuery, const Eigen::Vector3f& vMap) const
   {
     return rejects(vQuery, vMap, nullptr, [] { return true; });
+  }
+
+  /** Whether seenFromOppositeSides(), without `zIsUp`, is false for any
+   *  covariance. It asks for |v.n| > MIN_ABS_COS on both views, with opposite
+   *  signs, which bounds v1.v2 from above: two similar enough views are told
+   *  without the eigen-decomposition that gives the normal n. */
+  [[nodiscard]] static bool mustBeSameSide(const Eigen::Vector3f& v1, const Eigen::Vector3f& v2)
+  {
+    constexpr float MIN_COS2 = MIN_ABS_COS * MIN_ABS_COS;
+    constexpr float MARGIN   = 1e-3f;  // for the rounding errors, here and in n
+
+    // v1.v2 <= -MIN_COS2 + |t1|*|t2|, with t the part of v along the surface:
+    const float b = v1.dot(v2) + MIN_COS2 - MARGIN;
+    return b > 0 && b * b > (v1.squaredNorm() - MIN_COS2) * (v2.squaredNorm() - MIN_COS2);
   }
 
   /** True if two view directions see the surface of a point with covariance
@@ -149,10 +167,6 @@ class ViewDirectionTest
     const float s1 = v1.dot(n);
     const float s2 = v2.dot(n);
 
-    // |v.n| below this is a view within ~14.5 deg of the surface plane, where
-    // an error in the normal can flip the sign. A laxer 0.1 (~6 deg) was
-    // measured to destabilize some hand-held runs:
-    constexpr float MIN_ABS_COS = 0.25f;
     return std::abs(s1) > MIN_ABS_COS && std::abs(s2) > MIN_ABS_COS && (s1 > 0) != (s2 > 0);
   }
 
@@ -184,6 +198,11 @@ class ViewDirectionTest
   }
 
  private:
+  /// |v.n| below this is a view within ~14.5 deg of the surface plane, where
+  /// an error in the normal can flip the sign. A laxer 0.1 (~6 deg) was
+  /// measured to destabilize some hand-held runs:
+  static constexpr float MIN_ABS_COS = 0.25f;
+
   ViewDirectionFilter mode_         = ViewDirectionFilter::None;
   float               cosThreshold_ = -1.0f;
 };
