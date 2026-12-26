@@ -444,7 +444,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   k-d tree (`KDTreeSingleIndexIncrementalAdaptor`, or the `…MT` variant with
   background rebuilds). Both implement `internal::IncrementalKDTree` (the name
   predates the voxel index) and are exact: same neighbors up to the order of
-  equidistant ones. Insertion goes through the inherited `CPointsMap` entry points (the
+  equidistant ones. The voxel index scans its points in groups of eight
+  (`src/VoxelPointGroup*`), with AVX if the processor has it, chosen at run time;
+  all versions must give the same neighbors, in the same order. Insertion goes through the inherited `CPointsMap` entry points (the
   index picks up appended points lazily); `creationOptions.remove_points_farther_than`
   trims a cube around the robot on each `insertObservation()`, and the slots
   freed by the index are recycled, keeping storage bounded under churn.
