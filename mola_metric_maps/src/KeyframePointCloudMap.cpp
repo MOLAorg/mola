@@ -382,8 +382,9 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
           // v3: optional cached per-point local-frame covariances (see
           // serializeTo). Always consume the flag byte + data so the stream stays
           // aligned. Install them (after kf.pointcloud(pc), which cleared caches)
-          // so computeCovariancesAndDensity() becomes a no-op. They are ignored if
-          // that left out invalid points, since the sizes do not match.
+          // so computeCovariancesAndDensity() becomes a no-op. If that left out
+          // invalid points, they are not those of the points of the keyframe, whose
+          // cloud is not pc: they are computed again.
           if (version >= 3)
           {
             const auto hasCov = in.ReadAs<uint8_t>();
@@ -395,7 +396,10 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
               {
                 in >> covs[c];
               }
-              kf.installCovariancesLocal(std::move(covs));
+              if (kf.pointcloud() == pc)
+              {
+                kf.installCovariancesLocal(std::move(covs));
+              }
             }
           }
         }

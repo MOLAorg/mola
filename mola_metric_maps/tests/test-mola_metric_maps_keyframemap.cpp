@@ -22,6 +22,7 @@
 #include <mp2p_icp/NearestPointWithCovCapable.h>
 #include <mrpt/io/CMemoryStream.h>
 #include <mrpt/maps/CGenericPointsMap.h>
+#include <mrpt/maps/CSimplePointsMap.h>
 #include <mrpt/obs/CObservationPointCloud.h>
 #include <mrpt/poses/CPose3D.h>
 #include <mrpt/serialization/CArchive.h>
@@ -33,6 +34,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <set>
 #include <thread>
@@ -1620,8 +1622,10 @@ struct CloudWithInvalidPoints
 
     for (auto p : makeGridPts(z0))
     {
-      // Not flat, so the covariances of the points are different:
+      // Not flat, and dense enough to have neighbors, so each point has its own covariance:
       p[2] += 0.2f * std::sin(p[0] + 2 * p[1]);
+      p[0] *= 0.25f;
+      p[1] *= 0.25f;
 
       const float bad = valid.size() % 2 == 0 ? nan : inf;
       switch (valid.size() % 5)
@@ -1667,6 +1671,10 @@ void assertSamePairings(
     const mp2p_icp::MatchedPointWithCovList& a, const mp2p_icp::MatchedPointWithCovList& b)
 {
   ASSERT_EQUAL_(a.size(), b.size());
+  ASSERT_GT_(a.size(), 2U);
+  // Otherwise, comparing the covariances would not tell anything:
+  ASSERT_(!(b[0].cov_inv == b[1].cov_inv));
+
   for (size_t i = 0; i < a.size(); i++)
   {
     ASSERT_EQUAL_(a[i].local_idx, b[i].local_idx);
@@ -1760,7 +1768,8 @@ void test_load_map_with_invalid_points()
   // Points that are not valid in the file:
   const auto isInvalid = [](size_t i) { return i % 4 == 1; };
 
-  const auto                        pts = makeGridPts(0.f);
+  const auto                        pts      = CloudWithInvalidPoints(0.f).valid;
+  const auto                        otherPts = CloudWithInvalidPoints(0.05f).valid;
   std::vector<std::array<float, 6>> validPts;
   for (size_t i = 0; i < pts.size(); i++)
   {
@@ -1799,7 +1808,7 @@ void test_load_map_with_invalid_points()
 
       // As the reference, and as the local map:
       auto valid = makeMapFromCloud(makeCloudWithViews(validPts));
-      auto other = makeMapFromCloud(makeCloudWithViews(makeGridPts(0.05f)));
+      auto other = makeMapFromCloud(makeCloudWithViews(otherPts));
       assertSamePairings(
           pairCov2Cov(loaded, other, approximate), pairCov2Cov(valid, other, approximate));
 
@@ -1807,6 +1816,65 @@ void test_load_map_with_invalid_points()
       ASSERT_EQUAL_(pairings.size(), validPts.size());
       assertSamePairings(pairings, pairCov2Cov(other, valid, approximate));
     }
+  }
+}
+
+/// A cloud that writes the points of another one instead of its own.
+class CloudSavedAsAnother : public mrpt::maps::CSimplePointsMap
+{
+ public:
+  explicit CloudSavedAsAnother(const std::vector<std::array<float, 6>>& pts)
+  {
+    for (const auto& p : pts)
+    {
+      insertPointFast(p[0], p[1], p[2]);
+    }
+    mark_as_modified();
+  }
+
+  std::shared_ptr<CloudSavedAsAnother> savedAs;
+
+ protected:
+  void serializeTo(mrpt::serialization::CArchive& out) const override
+  {
+    const CloudSavedAsAnother& saved = savedAs ? *savedAs : *this;
+    saved.mrpt::maps::CSimplePointsMap::serializeTo(out);
+  }
+};
+
+// The covariances of a file are not used if some points are left out, even if there are as many as
+// points left: they are not known to be theirs.
+void test_load_covariances_with_invalid_points()
+{
+  const CloudWithInvalidPoints pts(0.f);
+
+  // The covariances in the file are those of other points, on a slope:
+  auto slope = pts.valid;
+  for (auto& p : slope)
+  {
+    p[2] = p[0];
+  }
+  const auto cloud = std::make_shared<CloudSavedAsAnother>(slope);
+  cloud->savedAs   = std::make_shared<CloudSavedAsAnother>(pts.all);
+
+  auto saved                                  = makeMapFromCloud(cloud);
+  saved.creationOptions.serialize_covariances = true;
+
+  mrpt::io::CMemoryStream buf;
+  auto                    ar = mrpt::serialization::archiveFrom(buf);
+  ar << saved;
+  buf.Seek(0);
+  mola::KeyframePointCloudMap loaded;
+  ar >> loaded;
+  ASSERT_EQUAL_(loaded.point_count(), pts.valid.size());
+
+  const auto valid = makeMapFromCloud(std::make_shared<CloudSavedAsAnother>(pts.valid));
+  auto       other = makeMapFromCloud(makeCloudWithViews(CloudWithInvalidPoints(0.05f).valid));
+  for (const bool approximate : {false, true})
+  {
+    const auto pairings = pairCov2Cov(other, loaded, approximate);
+    ASSERT_EQUAL_(pairings.size(), pts.valid.size());
+    assertSamePairings(pairings, pairCov2Cov(other, valid, approximate));
   }
 }
 
@@ -2165,6 +2233,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 
     std::cout << "test_load_map_with_invalid_points ...\n";
     test_load_map_with_invalid_points();
+
+    std::cout << "test_load_covariances_with_invalid_points ...\n";
+    test_load_covariances_with_invalid_points();
 
     std::cout << "test_single_search_without_result ...\n";
     test_single_search_without_result();
