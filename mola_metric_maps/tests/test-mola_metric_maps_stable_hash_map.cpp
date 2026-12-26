@@ -26,6 +26,7 @@
 #include <array>
 #include <iostream>
 #include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -182,12 +183,66 @@ void test_copy_swap_clear()
   check_same(a, refB);
   check_same(b, refA);
 
+  // A map that was moved from is empty, and can be used again:
+  StableMap c = std::move(a);
+  check_same(c, refB);
+  for (StableMap* moved : {&a, &c})
+  {
+    if (moved == &c)
+    {
+      a = std::move(c);
+      check_same(a, refB);
+    }
+    ASSERT_(moved->empty());
+    for (int i = 0; i < 1500; i++)
+    {
+      (*moved)[Key(i, 1, 1)].id = i;
+    }
+    ASSERT_EQUAL_(moved->size(), 1500U);
+    ASSERT_EQUAL_(moved->find(Key(1499, 1, 1))->second.id, 1499);
+  }
+
   a.clear();
   ASSERT_(a.empty());
   ASSERT_(a.begin() == a.end());
   a[Key(1, 2, 3)].id = 9;
   ASSERT_EQUAL_(a.size(), 1U);
   ASSERT_EQUAL_(a.find(Key(1, 2, 3))->second.id, 9);
+}
+// A value whose constructor fails does not leave two keys with one slot:
+void test_exception_in_constructor()
+{
+  struct Throws
+  {
+    Throws() = default;
+    explicit Throws(int i) : id(i)
+    {
+      if (i < 0)
+      {
+        throw std::runtime_error("negative");
+      }
+    }
+    int id = 0;
+  };
+  mola::StableHashMap<Key, Throws, Hash> m;
+  m.try_emplace(Key(0, 0, 0), 10);
+
+  bool thrown = false;
+  try
+  {
+    m.try_emplace(Key(1, 0, 0), -1);
+  }
+  catch (const std::runtime_error&)
+  {
+    thrown = true;
+  }
+  ASSERT_(thrown);
+
+  m.try_emplace(Key(2, 0, 0), 12);
+  m[Key(1, 0, 0)].id = 11;
+  ASSERT_EQUAL_(m.find(Key(0, 0, 0))->second.id, 10);
+  ASSERT_EQUAL_(m.find(Key(1, 0, 0))->second.id, 11);
+  ASSERT_EQUAL_(m.find(Key(2, 0, 0))->second.id, 12);
 }
 }  // namespace
 
@@ -198,6 +253,7 @@ int main()
     test_random_operations();
     test_values_do_not_move();
     test_copy_swap_clear();
+    test_exception_in_constructor();
     std::cout << "Test successful." << std::endl;
     return 0;
   }

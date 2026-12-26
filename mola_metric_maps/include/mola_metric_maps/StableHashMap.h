@@ -82,6 +82,19 @@ class StableHashMap
   };
 
  public:
+  StableHashMap()  = default;
+  ~StableHashMap() = default;
+
+  StableHashMap(const StableHashMap&) = default;
+  /// The other map is left empty.
+  StableHashMap(StableHashMap&& o) noexcept { swap(o); }
+  /// Copies, or moves and leaves the other map empty.
+  StableHashMap& operator=(StableHashMap o) noexcept
+  {
+    swap(o);
+    return *this;
+  }
+
   using iterator = Iterator<StableHashMap, typename index_t::iterator, Value>;
   using const_iterator =
       Iterator<const StableHashMap, typename index_t::const_iterator, const Value>;
@@ -101,10 +114,13 @@ class StableHashMap
   template <class... ARGS>
   std::pair<iterator, bool> try_emplace(const Key& k, ARGS&&... args)
   {
-    const auto [it, isNew] = index_.try_emplace(k, nextSlot());
+    // In this order, an exception at any point leaves a valid map:
+    const uint32_t slot    = prepareNextSlot();
+    const auto [it, isNew] = index_.try_emplace(k, slot);
     if (isNew)
     {
-      takeNextSlot() = Value(std::forward<ARGS>(args)...);
+      takeNextSlot();
+      at_slot(slot) = Value(std::forward<ARGS>(args)...);
     }
     return {iterator(*this, it), isNew};
   }
@@ -140,7 +156,13 @@ class StableHashMap
     slotCount_ = 0;
   }
 
-  void swap(StableHashMap& o) noexcept { std::swap(*this, o); }
+  void swap(StableHashMap& o) noexcept
+  {
+    std::swap(index_, o.index_);
+    std::swap(blocks_, o.blocks_);
+    std::swap(freeSlots_, o.freeSlots_);
+    std::swap(slotCount_, o.slotCount_);
+  }
 
  private:
   static constexpr std::size_t BLOCK_SIZE = 1024;
@@ -156,14 +178,22 @@ class StableHashMap
     return blocks_[s / BLOCK_SIZE][s % BLOCK_SIZE];
   }
 
-  [[nodiscard]] uint32_t nextSlot() const
+  /// The slot for the next new element, whose block exists. It is not taken yet.
+  [[nodiscard]] uint32_t prepareNextSlot()
   {
-    return freeSlots_.empty() ? slotCount_ : freeSlots_.back();
+    if (!freeSlots_.empty())
+    {
+      return freeSlots_.back();
+    }
+    if (slotCount_ / BLOCK_SIZE >= blocks_.size())
+    {
+      blocks_.emplace_back(BLOCK_SIZE);
+    }
+    return slotCount_;
   }
 
-  Value& takeNextSlot()
+  void takeNextSlot() noexcept
   {
-    const uint32_t s = nextSlot();
     if (!freeSlots_.empty())
     {
       freeSlots_.pop_back();
@@ -171,12 +201,7 @@ class StableHashMap
     else
     {
       slotCount_++;
-      if (s / BLOCK_SIZE >= blocks_.size())
-      {
-        blocks_.emplace_back(BLOCK_SIZE);
-      }
     }
-    return at_slot(s);
   }
 };
 
