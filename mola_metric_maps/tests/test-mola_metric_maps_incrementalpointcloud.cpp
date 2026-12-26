@@ -24,6 +24,7 @@
 #include <mrpt/io/CMemoryStream.h>
 #include <mrpt/maps/CSimplePointsMap.h>
 #include <mrpt/obs/CObservationPointCloud.h>
+#include <mrpt/obs/CObservationRotatingScan.h>
 #include <mrpt/poses/CPose2D.h>
 #include <mrpt/poses/CPose3D.h>
 #include <mrpt/random/RandomGenerators.h>
@@ -1677,6 +1678,27 @@ void test_non_finite_coordinates()
       const auto ref = bruteForceReference(map);
       ASSERT_EQUAL_(map.livePointCount(), ref->size());
       checkQueryAgainstReference(map, *ref, {0.1f, 0.2f, 0.3f}, 4.0f, 20);
+    }
+
+    // Also if the whole index is built again after inserting an observation:
+    {
+      mrpt::obs::CObservationRotatingScan scan;
+      scan.rowCount    = 1;
+      scan.columnCount = 4;
+      scan.rangeImage.resize(1, 4);
+      scan.rangeImage.fill(1);
+      scan.organizedPoints.resize(1, 4);
+      scan.organizedPoints(0, 0) = {1.0f, 2.0f, 3.0f};
+      scan.organizedPoints(0, 1) = {1.0f, NaN, 3.0f};
+      scan.organizedPoints(0, 2) = {4.0f, 5.0f, 6.0f};
+      scan.organizedPoints(0, 3) = {1.0f, 2.0f, NaN};
+
+      mola::IncrementalPointCloud map;
+      map.insertionOptions.addToExistingPointsMap = false;
+      useIndex(map, type, async);
+      map.insertObservation(scan);
+      ASSERT_EQUAL_(map.livePointCount(), 2U);
+      ASSERT_EQUAL_(map.size(), 2U);
     }
 
     // Point by point they stay in the storage, but not in the index:

@@ -647,10 +647,10 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
    */
   void dropAppendedPointsNearExisting(std::size_t firstAppended);
 
-  /** Drops the points appended from `firstAppended` on (not indexed yet) with
-   *  any coordinate that is not finite.
+  /** Drops the points from `firstNew` on (not indexed yet) with any coordinate
+   *  that is not finite.
    */
-  void dropAppendedNonFinitePoints(std::size_t firstAppended);
+  void dropNewNonFinitePoints(std::size_t firstNew);
 
   /** Drops the points appended from `firstAppended` on (not indexed yet) whose
    *  flag, starting with that of `firstAppended`, is not zero.
