@@ -15,7 +15,7 @@
  * @brief  Distance scans over groups of points, for processors with AVX
  * @author Jose Luis Blanco Claraco
  * @date   Dec 25, 2026
- * @note   Compiled with -mavx, and without FMA: it would change the distances.
+ * @note   Compiled with -mavx, and without fused operations: they would change the distances.
  */
 
 #include "VoxelPointGroup.h"
