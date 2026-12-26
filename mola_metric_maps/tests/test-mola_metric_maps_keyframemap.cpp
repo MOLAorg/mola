@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <thread>
@@ -1602,6 +1603,105 @@ void test_approximate_cov_multi_kf_picks_closest()
   }
 }
 
+// ── Points that are not finite ─────────────────────────────────────────────
+// Those of the local cloud are skipped, and the rest is paired as if they were not there. Also when
+// the matching distance depends on the range, which is not finite for them either.
+void test_invalid_local_points()
+{
+  constexpr float kDz = 0.05f;
+
+  std::vector<std::array<float, 6>> valid;
+  std::vector<std::array<float, 6>> withInvalid;
+  std::vector<size_t>               indices;  // of the valid points, in the cloud with all of them
+  for (const auto& p : makeGridPts(kDz))
+  {
+    const float bad = valid.size() % 2 == 0 ? std::numeric_limits<float>::quiet_NaN()
+                                            : std::numeric_limits<float>::infinity();
+    if (valid.size() % 3 == 0)
+    {
+      // Those with NaN in x are not inserted in the map
+      appendPt(withInvalid, p[0], bad, p[2], p[3], p[4], p[5]);
+      appendPt(withInvalid, p[0], bad, bad, p[3], p[4], p[5]);
+    }
+    indices.push_back(withInvalid.size());
+    valid.push_back(p);
+    withInvalid.push_back(p);
+  }
+
+  for (const bool approximate : {false, true})
+  {
+    for (const auto& maxDist :
+         {mp2p_icp::MatchingDistanceProfile(1.0f),
+          mp2p_icp::MatchingDistanceProfile(0.8f, 1.2f, 2.0f, 1.0f),
+          mp2p_icp::MatchingDistanceProfile(1e20f)})  // without limit: its square is infinite
+    {
+      auto global_m = makeMapFromCloud(makeCloudWithViews(makeGridPts(0.f)));
+      global_m.creationOptions.approximate_cov           = approximate;
+      global_m.creationOptions.use_view_direction_filter = false;
+      global_m.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
+
+      mp2p_icp::MatchedPointWithCovList expected;
+      global_m.nn_search_cov2cov(
+          makeMapFromCloud(makeCloudWithViews(valid)), mrpt::poses::CPose3D::Identity(), maxDist,
+          expected);
+      ASSERT_EQUAL_(expected.size(), valid.size());
+
+      mp2p_icp::MatchedPointWithCovList pairings;
+      global_m.nn_search_cov2cov(
+          makeMapFromCloud(makeCloudWithViews(withInvalid)), mrpt::poses::CPose3D::Identity(),
+          maxDist, pairings);
+      ASSERT_EQUAL_(pairings.size(), expected.size());
+      for (size_t i = 0; i < pairings.size(); i++)
+      {
+        ASSERT_EQUAL_(pairings[i].local_idx, indices.at(expected[i].local_idx));
+        ASSERT_EQUAL_(pairings[i].global_idx, expected[i].global_idx);
+        ASSERT_(pairings[i].global == expected[i].global);
+      }
+    }
+  }
+}
+
+// A sensor may give a cloud in which all the points are invalid: that keyframe is skipped.
+void test_keyframe_without_valid_points()
+{
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+  constexpr float kDz = 0.02f;
+
+  std::vector<std::array<float, 6>> invalid = makeGridPts();
+  for (auto& p : invalid)
+  {
+    p[1] = nan;
+  }
+  const auto local_m = makeMapFromCloud(makeCloudWithViews(makeGridPts(kDz)));
+
+  for (const bool approximate : {false, true})
+  {
+    for (const bool withOther : {false, true})
+    {
+      mola::KeyframePointCloudMap m;
+      m.creationOptions.k_correspondences_for_cov = 5;
+      m.creationOptions.max_search_keyframes      = 2;
+      m.creationOptions.approximate_cov           = approximate;
+      m.creationOptions.use_view_direction_filter = false;
+
+      auto obs0        = mrpt::obs::CObservationPointCloud::Create();
+      obs0->pointcloud = makeCloudWithViews(invalid);
+      m.insertObservation(*obs0, mrpt::poses::CPose3D::Identity());
+      if (withOther)
+      {
+        auto obs1        = mrpt::obs::CObservationPointCloud::Create();
+        obs1->pointcloud = makeCloudWithViews(makeGridPts());
+        m.insertObservation(*obs1, mrpt::poses::CPose3D::FromTranslation(0.001, 0, 0));
+      }
+      m.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
+
+      mp2p_icp::MatchedPointWithCovList pairings;
+      m.nn_search_cov2cov(local_m, mrpt::poses::CPose3D::Identity(), 1.0f, pairings);
+      ASSERT_EQUAL_(pairings.size(), withOther ? 30U : 0U);
+    }
+  }
+}
+
 // ── 32. approximate_cov: view-direction filter still applies ──────────────
 // Same scenario as test_view_filter_rejects_opposite_view_pairs(), but with
 // approximate_cov=true and a single active KF, confirming the filter logic is
@@ -1867,6 +1967,12 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 
     std::cout << "test_approximate_cov_mode_switch_invalidates_cache ...\n";
     test_approximate_cov_mode_switch_invalidates_cache();
+
+    std::cout << "test_invalid_local_points ...\n";
+    test_invalid_local_points();
+
+    std::cout << "test_keyframe_without_valid_points ...\n";
+    test_keyframe_without_valid_points();
 
     std::cout << "\nAll tests passed.\n";
   }
