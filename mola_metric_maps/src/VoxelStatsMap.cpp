@@ -861,7 +861,7 @@ void VoxelStatsMap::insertPointsAsScan(
   scans_inserted_ = saturatingAdd(scans_inserted_, 1);
 
   const size_t nGroups = groups.size();
-  if (nGroups > MAX_KEPT_GROUPS)
+  if (groups.capacity() > MAX_KEPT_GROUPS)
   {
     scanGroups_.ptr.reset();  // and `groups` with it
   }

@@ -1220,15 +1220,22 @@ void checkSameCells(const mola::VoxelStatsMap& a, const mola::VoxelStatsMap& b)
     for (int i = 0; i < 6; i++)
     {
       ASSERT_EQUAL_(ca.scatter[i], cb.scatter[i]);
+      ASSERT_EQUAL_(ca.ref.cov[i], cb.ref.cov[i]);
     }
     ASSERT_EQUAL_(ca.w_sum, cb.w_sum);
     ASSERT_EQUAL_(ca.w2_sum, cb.w2_sum);
     ASSERT_EQUAL_(ca.points, cb.points);
     ASSERT_EQUAL_(ca.scans, cb.scans);
+    ASSERT_EQUAL_(ca.rep_d2, cb.rep_d2);
+    ASSERT_EQUAL_(ca.dirty, cb.dirty);
+    ASSERT_EQUAL_(ca.low_support_withheld, cb.low_support_withheld);
     ASSERT_EQUAL_(ca.unringed, cb.unringed);
     ASSERT_EQUAL_(ca.rings[0], cb.rings[0]);
     ASSERT_EQUAL_(ca.rings[1], cb.rings[1]);
     ASSERT_(ca.ref.model == cb.ref.model);
+    ASSERT_(ca.ref.mean == cb.ref.mean);
+    ASSERT_(ca.ref.normal == cb.ref.normal);
+    ASSERT_EQUAL_(ca.ref.thickness2, cb.ref.thickness2);
   }
 }
 
