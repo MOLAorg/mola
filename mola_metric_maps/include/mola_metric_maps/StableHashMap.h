@@ -37,6 +37,9 @@ namespace mola
  *  - looking for a key does not read the values of other keys;
  *  - pointers to values are valid until their key is erased.
  *
+ *  The slots of erased elements are used again by later insertions. Their
+ *  values are not destroyed until then.
+ *
  *  Elements are visited in the same order as in a tsl::robin_map that went
  *  through the same insertions and removals.
  */

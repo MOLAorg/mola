@@ -71,6 +71,13 @@ mola_add_test(
 
 if(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
   mola_add_test(
+    TARGET  test-mola_metric_maps_stable_hash_map
+    SOURCES test-mola_metric_maps_stable_hash_map.cpp
+    LINK_LIBRARIES
+    mola_metric_maps
+  )
+
+  mola_add_test(
     TARGET  test-mola_metric_maps_voxelstatsmap
     SOURCES test-mola_metric_maps_voxelstatsmap.cpp
     LINK_LIBRARIES

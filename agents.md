@@ -424,7 +424,8 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   `max_cells`), but by blocks of 64^3 cells (`blocks_`): each insertion checks the
   distance of every block, and visits the cells of those at the border only (of all
   of them if `max_cells` is exceeded). `blocks_` must be cleared by whatever changes
-  `cells_` other than an insertion. Renders and exports active cell means. Implements
+  `cells_` other than an insertion. `cells_` is a `StableHashMap`, so cells do not
+  move when the table grows. Renders and exports active cell means. Implements
   `mp2p_icp::MetricMapMergeCapable` (a frame change, e.g. a map re-level, and
   merging): cells move by their statistics, are re-binned by their moved mean,
   and cells landing in one voxel merge as the union of their points (the larger
