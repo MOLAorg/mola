@@ -22,6 +22,7 @@
 #include <mrpt/io/CFileInputStream.h>
 #include <mrpt/io/CFileOutputStream.h>
 #include <mrpt/io/CMemoryStream.h>
+#include <mrpt/maps/CGenericPointsMap.h>
 #include <mrpt/maps/CSimplePointsMap.h>
 #include <mrpt/obs/CObservationPointCloud.h>
 #include <mrpt/poses/CPose2D.h>
@@ -1178,6 +1179,64 @@ void test_view_fields_in_recycled_slots()
   }
 }
 
+/// Points along the X axis, from x=firstId on, with their x in a field of each type
+mrpt::obs::CObservationPointCloud observationWithAllFieldTypes(uint32_t firstId, uint32_t count)
+{
+  auto pts = mrpt::maps::CGenericPointsMap::Create();
+  pts->registerField_float("f");
+  pts->registerField_double("d");
+  pts->registerField_uint16("u16");
+  pts->registerField_uint8("u8");
+  pts->registerField_uint32("u32");
+  for (uint32_t id = firstId; id < firstId + count; id++)
+  {
+    pts->insertPointFast(static_cast<float>(id), 0, 0);
+    pts->insertPointField_float("f", static_cast<float>(id));
+    pts->insertPointField_double("d", static_cast<double>(id));
+    pts->insertPointField_uint16("u16", static_cast<uint16_t>(id));
+    pts->insertPointField_uint8("u8", static_cast<uint8_t>(id));
+    pts->insertPointField_uint32("u32", id);
+  }
+  mrpt::obs::CObservationPointCloud obs;
+  obs.pointcloud = pts;
+  return obs;
+}
+
+// The fields of all types follow their points into the slots of others, and
+// are gone after clearing the map.
+void test_fields_of_all_types_in_recycled_slots()
+{
+  const auto check = [](const mola::IncrementalPointCloud& map, std::size_t expectedCount)
+  {
+    const auto live = map.liveCompactedCopy();
+    ASSERT_EQUAL_(live->size(), expectedCount);
+    for (std::size_t i = 0; i < live->size(); i++)
+    {
+      const auto id = static_cast<uint32_t>(live->getPointsBufferRef_x()[i]);
+      ASSERT_EQUAL_(live->getPointField_float(i, "f"), static_cast<float>(id));
+      ASSERT_EQUAL_(live->getPointField_double(i, "d"), static_cast<double>(id));
+      ASSERT_EQUAL_(live->getPointField_uint16(i, "u16"), static_cast<uint16_t>(id));
+      ASSERT_EQUAL_(live->getPointField_uint8(i, "u8"), static_cast<uint8_t>(id));
+      ASSERT_EQUAL_(live->getPointField_uint32(i, "u32"), id);
+    }
+  };
+
+  mola::IncrementalPointCloud map;
+  map.insertObservation(observationWithAllFieldTypes(0, 100));
+  check(map, 100);
+
+  // Removes those from x=50 on, and then uses their slots again:
+  map.keepOnlyPointsNear({0.0f, 0.0f, 0.0f}, 49.5);
+  ASSERT_EQUAL_(map.recyclableSlotCount(), 50U);
+  map.insertObservation(observationWithAllFieldTypes(200, 80));
+  check(map, 130);
+
+  map.clear();
+  ASSERT_(!map.hasPointField("u32"));
+  map.insertObservation(observationWithAllFieldTypes(300, 20));
+  check(map, 20);
+}
+
 struct ViewFilterSetup
 {
   mola::ViewDirectionFilter mode        = mola::ViewDirectionFilter::MaxAngle;
@@ -1560,54 +1619,6 @@ void test_legacy_view_fields_dropped_on_load()
 }
 
 // -------------------------------------------------------------------------
-// Cases a voxel grid could get wrong, checked on every index: points exactly
-// on voxel boundaries and on both sides of the axis planes, queries far from
-// the map (whose nearest neighbor lies many voxels away), isolated points, and
-// radii covering the whole map.
-void test_index_edge_cases(mola::PointIndexType type, bool async)
-{
-  std::cout << "[edge cases] " << indexName(type, async) << "\n";
-
-  mola::IncrementalPointCloud map;
-  useIndex(map, type, async);
-
-  insertPoints(map, *randomCloud(500, {0, 0, 0}, 1.5));
-  for (int i = -2; i <= 2; i++)
-  {
-    for (int j = -2; j <= 2; j++)
-    {
-      for (int k = -2; k <= 2; k++)
-      {
-        map.insertPoint(static_cast<float>(i), static_cast<float>(j), static_cast<float>(k));
-      }
-    }
-  }
-  map.insertPoint(50.0f, -30.0f, 2.0f);
-  map.insertPoint(-200.0f, 10.0f, -5.0f);
-  map.insertPoint(0.0f, 0.0f, -1000.0f);
-
-  std::vector<mrpt::math::TPoint3Df> queries = {
-      {0.0f, 0.0f, 0.0f},          {-0.0f, -0.0f, -0.0f}, {1e-7f, -1e-7f, 1e-7f},
-      {-1.0f, -1.0f, -1.0f},       {0.5f, -0.5f, 0.0f},   {-2.5f, 2.5f, -2.5f},
-      {50.0f, -30.0f, 2.5f},       {-150.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -500.0f},
-      {5000.0f, 5000.0f, 5000.0f}, {-1e5f, 3.0f, -7.0f},  {0.0f, 2e6f, 0.0f}};
-  for (int i = 0; i < 100; i++)
-  {
-    queries.emplace_back(
-        static_cast<float>(rng.drawUniform(-300.0, 300.0)),
-        static_cast<float>(rng.drawUniform(-300.0, 300.0)),
-        static_cast<float>(rng.drawUniform(-300.0, 300.0)));
-  }
-
-  const auto ref = bruteForceReference(map);
-  for (const auto& q : queries)
-  {
-    checkQueryAgainstReference(map, *ref, q, 4.0f);
-    checkQueryAgainstReference(map, *ref, q, 1e8f /*all but the farthest*/, 50);
-  }
-}
-
-// -------------------------------------------------------------------------
 // Radius searches from outside of the map: right with a radius that is just
 // short of the closest point, or just enough, and without going through the
 // whole map if there is nothing within reach.
@@ -1657,6 +1668,95 @@ void test_radius_search_far_from_map(mola::PointIndexType type)
             << " ms far from it\n";
   // With a wide margin, for busy computers:
   ASSERT_LT_(timeFar, 0.02 + 10 * timeInside);
+}
+
+// -------------------------------------------------------------------------
+// Cases a voxel grid could get wrong, checked on every index: points exactly
+// on voxel boundaries and on both sides of the axis planes, queries far from
+// the map (whose nearest neighbor lies many voxels away), isolated points, and
+// radii covering the whole map.
+void test_index_edge_cases(mola::PointIndexType type, bool async)
+{
+  std::cout << "[edge cases] " << indexName(type, async) << "\n";
+
+  mola::IncrementalPointCloud map;
+  useIndex(map, type, async);
+
+  insertPoints(map, *randomCloud(500, {0, 0, 0}, 1.5));
+  for (int i = -2; i <= 2; i++)
+  {
+    for (int j = -2; j <= 2; j++)
+    {
+      for (int k = -2; k <= 2; k++)
+      {
+        map.insertPoint(static_cast<float>(i), static_cast<float>(j), static_cast<float>(k));
+      }
+    }
+  }
+  map.insertPoint(50.0f, -30.0f, 2.0f);
+  map.insertPoint(-200.0f, 10.0f, -5.0f);
+  map.insertPoint(0.0f, 0.0f, -1000.0f);
+
+  std::vector<mrpt::math::TPoint3Df> queries = {
+      {0.0f, 0.0f, 0.0f},          {-0.0f, -0.0f, -0.0f}, {1e-7f, -1e-7f, 1e-7f},
+      {-1.0f, -1.0f, -1.0f},       {0.5f, -0.5f, 0.0f},   {-2.5f, 2.5f, -2.5f},
+      {50.0f, -30.0f, 2.5f},       {-150.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -500.0f},
+      {5000.0f, 5000.0f, 5000.0f}, {-1e5f, 3.0f, -7.0f},  {0.0f, 2e6f, 0.0f}};
+  for (int i = 0; i < 100; i++)
+  {
+    queries.emplace_back(
+        static_cast<float>(rng.drawUniform(-300.0, 300.0)),
+        static_cast<float>(rng.drawUniform(-300.0, 300.0)),
+        static_cast<float>(rng.drawUniform(-300.0, 300.0)));
+  }
+
+  const auto ref = bruteForceReference(map);
+  for (const auto& q : queries)
+  {
+    checkQueryAgainstReference(map, *ref, q, 4.0f);
+    checkQueryAgainstReference(map, *ref, q, 1e8f /*all but the farthest*/, 50);
+  }
+}
+
+// -------------------------------------------------------------------------
+// The closest point is right outside of the voxel of the query, and another one
+// inside of it is farther by just a few units in the last place.
+void test_neighbor_right_outside_of_query_voxel(mola::PointIndexType type)
+{
+  const mrpt::math::TPoint3Df query(0.5f, 0.5f, 0.5f);
+  constexpr float             sqrDistOutside = 0.25f;
+
+  for (int axis = 0; axis < 3; axis++)
+  {
+    for (const bool upperSide : {false, true})
+    {
+      auto outside  = query;
+      outside[axis] = upperSide ? 1.0f : -1e-9f;
+      auto inside   = query;
+      inside[axis] += 0.3000003f;
+      inside[(axis + 1) % 3] += 0.4000003f;
+
+      mola::IncrementalPointCloud map;
+      map.creationOptions.index_voxel_size = 1.0f;
+      useIndex(map, type);
+      map.insertPoint(inside);
+      map.insertPoint(outside);
+
+      mrpt::math::TPoint3Df p;
+      float                 d  = 0;
+      uint64_t              id = 0;
+      ASSERT_(map.nn_single_search(query, p, d, id));
+      ASSERT_EQUAL_(id, 1U);
+      ASSERT_EQUAL_(d, sqrDistOutside);
+
+      std::vector<mrpt::math::TPoint3Df> pts;
+      std::vector<float>                 dists;
+      std::vector<uint64_t>              ids;
+      map.nn_radius_search(query, 0.2500003f, pts, dists, ids, 0 /*maxPoints*/);
+      ASSERT_EQUAL_(ids.size(), 1U);
+      ASSERT_EQUAL_(ids[0], 1U);
+    }
+  }
 }
 
 // -------------------------------------------------------------------------
@@ -1776,10 +1876,12 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_queries_against_brute_force(mola::PointIndexType::KDTree, true /*background rebuilds*/);
     test_partly_emptied_voxels(mola::PointIndexType::VoxelHash, false);
     test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
-    test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
-    test_index_edge_cases(mola::PointIndexType::KDTree, false);
     test_radius_search_far_from_map(mola::PointIndexType::VoxelHash);
     test_radius_search_far_from_map(mola::PointIndexType::KDTree);
+    test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
+    test_index_edge_cases(mola::PointIndexType::KDTree, false);
+    test_neighbor_right_outside_of_query_voxel(mola::PointIndexType::VoxelHash);
+    test_neighbor_right_outside_of_query_voxel(mola::PointIndexType::KDTree);
     test_voxel_index_unindexable_points();
     test_index_options();
     test_kdtree_bake_skipped_for_voxel_index();
@@ -1811,6 +1913,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_change_coordinates_reference_overloads();
     test_view_fields_in_map_frame();
     test_view_fields_in_recycled_slots();
+    test_fields_of_all_types_in_recycled_slots();
     test_view_direction_filter();
     test_view_filter_surface_side();
     test_view_filter_surface_side_gravity_aligned();

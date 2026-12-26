@@ -837,12 +837,13 @@ class VoxelHashIndex : public IncrementalKDTree
       if (r > 0)
       {
         // Distance from q to the outside of the block of rings below r, which
-        // bounds that of every voxel left:
+        // bounds that of every voxel left. The points of these voxels may lie
+        // up to the slack inside of the block:
         double toOutside = std::numeric_limits<double>::max();
         for (int a = 0; a < 3; a++)
         {
-          const double lo = static_cast<double>(c[a] - (r - 1)) * size_ - slack_;
-          const double hi = static_cast<double>(c[a] + r) * size_ + slack_;
+          const double lo = static_cast<double>(c[a] - (r - 1)) * size_ + slack_;
+          const double hi = static_cast<double>(c[a] + r) * size_ - slack_;
           toOutside       = std::min({toOutside, q[a] - lo, hi - q[a]});
         }
         toOutside = std::max(toOutside, 0.0);
