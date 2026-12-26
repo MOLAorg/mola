@@ -83,7 +83,9 @@ set(LIB_PUBLIC_HDRS
 )
 if(MOLA_METRIC_MAPS_HAS_VOXEL_STATS_MAP)
   list(APPEND LIB_SRCS src/VoxelStatsMap.cpp)
-  list(APPEND LIB_PUBLIC_HDRS include/mola_metric_maps/VoxelStatsMap.h)
+  list(APPEND LIB_PUBLIC_HDRS
+    include/mola_metric_maps/StableHashMap.h
+    include/mola_metric_maps/VoxelStatsMap.h)
 endif()
 
 list(APPEND LIB_SRCS
