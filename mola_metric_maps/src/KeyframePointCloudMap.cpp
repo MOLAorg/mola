@@ -919,6 +919,27 @@ void KeyframePointCloudMap::nn_search_cov2cov(
 
 namespace
 {
+bool isFinitePoint(float x, float y, float z)
+{
+  return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+}
+
+/// Whether there is anything to search for in a cloud. Usually, the first point already tells.
+bool hasValidPoints(const mrpt::maps::CPointsMap& pc)
+{
+  const auto& xs = pc.getPointsBufferRef_x();
+  const auto& ys = pc.getPointsBufferRef_y();
+  const auto& zs = pc.getPointsBufferRef_z();
+  for (size_t i = 0; i < xs.size(); i++)
+  {
+    if (isFinitePoint(xs[i], ys[i], zs[i]))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Whether the raw (not regularized) neighborhood of point `idx` of `pc` is
 /// flat, over the same neighborhood the per-point covariances are fitted on.
 /// Used by the SurfaceSide view-direction filter.
@@ -989,6 +1010,12 @@ void KeyframePointCloudMap::nn_search_cov2cov_impl(
 
   const auto& globalKfCov  = cached_.icp_search_submap->covariancesGlobal();
   const auto& globalPoints = cached_.icp_search_submap->pointcloud_global();
+
+  if (!hasValidPoints(*globalPoints))
+  {
+    localKf.pose(originalLocalKfPose);
+    return;
+  }
 
   const auto localPointCount = localPointsTransf->size();
 
@@ -1076,6 +1103,16 @@ void KeyframePointCloudMap::nn_search_cov2cov_impl(
   for (size_t local_idx = 0; local_idx < localPointCount; local_idx++)
 #endif
       {
+        // Points that are not finite cannot be searched:
+        if (!isFinitePoint(xs_tf[local_idx], ys_tf[local_idx], zs_tf[local_idx]))
+        {
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+          return;  // exit TBB lambda for this index
+#else
+      continue;  // skip to next iteration of the for loop
+#endif
+        }
+
         // Range from the sensor, i.e. in the query's own (untransformed) local frame -
         // matches how the range-adaptive threshold was measured and validated (see
         // ~/plans/icp-bench-range-adaptive-matching.md).
@@ -1094,7 +1131,7 @@ void KeyframePointCloudMap::nn_search_cov2cov_impl(
         const size_t nn_global_idx = globalPoints->kdTreeClosestPoint3D(
             xs_tf[local_idx], ys_tf[local_idx], zs_tf[local_idx], nn_dist_sqr);
 
-        if (nn_dist_sqr > max_sqr_dist)
+        if (!(nn_dist_sqr <= max_sqr_dist))
         {
 #if defined(MOLA_METRIC_MAPS_USE_TBB)
           return;  // exit TBB lambda for this index
@@ -1302,7 +1339,7 @@ void KeyframePointCloudMap::nn_search_cov2cov_approximate(
     }
     const auto& kf = it->second;
     const auto& lp = kf.pointcloud();
-    if (!lp || lp->empty())
+    if (!lp || !hasValidPoints(*lp))
     {
       continue;
     }
@@ -1337,6 +1374,16 @@ void KeyframePointCloudMap::nn_search_cov2cov_approximate(
   for (size_t local_idx = 0; local_idx < localPointCount; local_idx++)
 #endif
       {
+        // Points that are not finite cannot be searched:
+        if (!isFinitePoint(xs_tf[local_idx], ys_tf[local_idx], zs_tf[local_idx]))
+        {
+#if defined(MOLA_METRIC_MAPS_USE_TBB)
+          return;  // exit TBB lambda for this index
+#else
+      continue;  // skip to next iteration of the for loop
+#endif
+        }
+
         float range = 0;
         if (needsQueryRange)
         {
