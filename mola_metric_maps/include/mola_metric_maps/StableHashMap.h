@@ -111,6 +111,7 @@ class StableHashMap
   [[nodiscard]] const_iterator find(const Key& k) const { return {*this, index_.find(k)}; }
 
   /// Adds the element if the key is new. Returns the element, and whether it is new.
+  /// If the constructor of the value throws, the key stays, with an unspecified value.
   template <class... ARGS>
   std::pair<iterator, bool> try_emplace(const Key& k, ARGS&&... args)
   {

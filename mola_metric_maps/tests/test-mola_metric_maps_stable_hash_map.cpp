@@ -26,6 +26,7 @@
 #include <array>
 #include <iostream>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -135,15 +136,20 @@ void test_values_do_not_move()
   {
     values.emplace_back(i, &m.try_emplace(Key(i, -i, 2 * i), i).first.value());
   }
-  // Remove half of them, and add others:
+  // Remove half of them, and add others. The first ones take the slots left:
+  std::set<const Value*> freed;
   for (int i = 0; i < N; i += 2)
   {
+    freed.insert(values[static_cast<std::size_t>(i)].second);
     ASSERT_EQUAL_(m.erase(Key(i, -i, 2 * i)), 1U);
   }
   for (int i = N; i < 3 * N; i++)
   {
-    m.try_emplace(Key(i, -i, 2 * i), i);
+    const Value*      v        = &m.try_emplace(Key(i, -i, 2 * i), i).first.value();
+    const std::size_t expected = freed.empty() ? 0 : 1;
+    ASSERT_EQUAL_(freed.erase(v), expected);
   }
+  ASSERT_(freed.empty());
   for (const auto& [i, ptr] : values)
   {
     const auto it = m.find(Key(i, -i, 2 * i));
