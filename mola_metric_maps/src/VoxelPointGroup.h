@@ -25,6 +25,12 @@
 #include <cstddef>
 #include <cstdint>
 
+// The distances computed in different source files must be rounded in the same
+// way, so no fused multiply-add. The other compilers get a flag for this.
+#if defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
+
 namespace mola::internal
 {
 /** Eight points, coordinate by coordinate. The lanes not in use hold NaN

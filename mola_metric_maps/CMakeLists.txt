@@ -149,7 +149,7 @@ endif()
 
 # All the distances of the voxel index must be rounded in the same way, whichever
 # source file computes them: no fused multiply-add, not even if the processor or
-# the user's flags allow it.
+# the user's flags allow it. For MSVC, VoxelPointGroup.h has the equivalent pragma.
 if(NOT MSVC)
   set_property(SOURCE
     src/VoxelHashIndex.cpp
