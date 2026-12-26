@@ -261,6 +261,123 @@ void test_partly_emptied_voxels(mola::PointIndexType type, bool async)
 }
 
 // -------------------------------------------------------------------------
+using point_list_t = std::vector<std::array<float, 3>>;
+
+/// What IncrementalPointCloud::keepOnlyPointsNear() must do, with a plain loop.
+void keepOnlyPointsNear(point_list_t& pts, const mrpt::math::TPoint3Df& center, float halfSide)
+{
+  const auto isOut = [&](const std::array<float, 3>& p)
+  {
+    return p[0] < center.x - halfSide || p[0] > center.x + halfSide || p[1] < center.y - halfSide ||
+           p[1] > center.y + halfSide || p[2] < center.z - halfSide || p[2] > center.z + halfSide;
+  };
+  pts.erase(std::remove_if(pts.begin(), pts.end(), isOut), pts.end());
+}
+
+// A window that follows a robot on both sides of the origin: after each trim, the
+// points left are those that a plain loop keeps, and only them are found.
+void test_moving_window_against_reference(mola::PointIndexType type)
+{
+  std::cout << "[moving window] " << indexName(type, false) << "\n";
+
+  constexpr float HALF_SIDE = 15.0f;
+
+  mola::IncrementalPointCloud map;
+  useIndex(map, type);
+
+  point_list_t expected;
+  size_t       removed = 0;
+  for (int k = 0; k < 40; k++)
+  {
+    const auto                  dk = static_cast<float>(k);
+    const mrpt::math::TPoint3Df robot(-50.0f + 2.7f * dk, 30.0f - 1.9f * dk, 0.1f * dk);
+
+    // Now and then, jumps that leave few points, or none:
+    if (k % 13 == 12)
+    {
+      const mrpt::math::TPoint3Df away(robot.x + (k == 12 ? 25.0f : 500.0f), robot.y, robot.z);
+      map.keepOnlyPointsNear(away, HALF_SIDE);
+      keepOnlyPointsNear(expected, away, HALF_SIDE);
+      ASSERT_EQUAL_(map.livePointCount(), expected.size());
+    }
+
+    const auto cloud = randomCloud(1500, robot, 20.0);
+    insertPoints(map, *cloud);
+    for (size_t i = 0; i < cloud->size(); i++)
+    {
+      std::array<float, 3> p = {};
+      cloud->getPointFast(i, p[0], p[1], p[2]);
+      expected.push_back(p);
+    }
+
+    const size_t before = expected.size();
+    map.keepOnlyPointsNear(robot, HALF_SIDE);
+    keepOnlyPointsNear(expected, robot, HALF_SIDE);
+    removed += before - expected.size();
+
+    const auto   ref = bruteForceReference(map);
+    point_list_t live(ref->size());
+    for (size_t i = 0; i < ref->size(); i++)
+    {
+      ref->getPointFast(i, live[i][0], live[i][1], live[i][2]);
+    }
+    std::sort(live.begin(), live.end());
+    std::sort(expected.begin(), expected.end());
+    ASSERT_(live == expected);
+
+    for (int trial = 0; trial < 20; trial++)
+    {
+      // Some of them out of the window, whose closest point is many voxels away:
+      const mrpt::math::TPoint3Df q = {
+          robot.x + static_cast<float>(rng.drawUniform(-30.0, 30.0)),
+          robot.y + static_cast<float>(rng.drawUniform(-30.0, 30.0)),
+          robot.z + static_cast<float>(rng.drawUniform(-30.0, 30.0))};
+      checkQueryAgainstReference(map, *ref, q, 9.0f, 20);
+    }
+  }
+  ASSERT_GT_(removed, 1000UL);
+}
+
+// -------------------------------------------------------------------------
+// The reserved room changes nothing but the capacity: same points in the same slots.
+void test_reserve_points_same_map(mola::PointIndexType type)
+{
+  std::cout << "[reserve_points] " << indexName(type, false) << "\n";
+
+  constexpr uint64_t RESERVED = 5000000;
+
+  mola::IncrementalPointCloud a;
+  mola::IncrementalPointCloud b;
+  b.creationOptions.reserve_points = RESERVED;
+  for (auto* m : {&a, &b})
+  {
+    m->creationOptions.remove_points_farther_than  = 15.0;
+    m->creationOptions.min_distance_between_points = 0.05;
+    useIndex(*m, type);
+  }
+  ASSERT_GE_(b.getPointsBufferRef_x().capacity(), RESERVED);
+  const auto* storage = b.getPointsBufferRef_x().data();
+
+  for (int k = 0; k < 20; k++)
+  {
+    mrpt::obs::CObservationPointCloud obs;
+    obs.pointcloud = randomCloud(2000, {0, 0, 0}, 20.0);
+    const mrpt::poses::CPose3D pose(3.0 * k, 0, 0, 0.1 * k, 0, 0);
+    a.insertObservation(obs, pose);
+    b.insertObservation(obs, pose);
+
+    ASSERT_EQUAL_(a.size(), b.size());
+    for (size_t i = 0; i < a.size(); i++)
+    {
+      const float xa = a.getPointsBufferRef_x()[i];
+      const float xb = b.getPointsBufferRef_x()[i];
+      ASSERT_(xa == xb || (std::isnan(xa) && std::isnan(xb)));
+    }
+  }
+  ASSERT_(b.getPointsBufferRef_x().data() == storage);
+}
+
+// -------------------------------------------------------------------------
 void test_bounded_memory_under_churn()
 {
   mola::IncrementalPointCloud map;
@@ -1979,6 +2096,10 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_queries_against_brute_force(mola::PointIndexType::KDTree, true /*background rebuilds*/);
     test_partly_emptied_voxels(mola::PointIndexType::VoxelHash, false);
     test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
+    test_moving_window_against_reference(mola::PointIndexType::VoxelHash);
+    test_moving_window_against_reference(mola::PointIndexType::KDTree);
+    test_reserve_points_same_map(mola::PointIndexType::VoxelHash);
+    test_reserve_points_same_map(mola::PointIndexType::KDTree);
     test_radius_search_far_from_map(mola::PointIndexType::VoxelHash);
     test_radius_search_far_from_map(mola::PointIndexType::KDTree);
     test_index_edge_cases(mola::PointIndexType::VoxelHash, false);

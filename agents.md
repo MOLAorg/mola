@@ -457,7 +457,10 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   in a single tree and rendered, so it needs a far tighter budget than KFM's
   equivalent -- around the sensor range, not several times it.
   The voxel index keeps, per voxel (`index_voxel_size`, default 1 m), a
-  contiguous copy of its points and their slots; queries visit Chebyshev rings
+  contiguous copy of its points and their slots. Voxels are found through their
+  block of 4x4x4 (`key2block_`, the only hash table), and a trim skips the blocks
+  that are whole inside of the cube. Nothing depends on the reserved size, so
+  `reserve_points` costs only address space. Queries visit Chebyshev rings
   of voxels around the query, prune each voxel by its box distance before any
   hash lookup, and stop when no unvisited voxel can be closer. Exactness
   depends on two conservative margins, don't remove them: every voxel box is
