@@ -435,7 +435,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   `low_support_min_rings` rings (default off; clouds without rings unaffected).
   The count is also offered to matchers (`CellRef::rings`, 0 = unknown), for
   `Matcher_VoxelCell`'s `thin_cell_rings`.
-  Tests: `tests/test-mola_metric_maps_voxelstatsmap.cpp`.
+  Tests: `tests/test-mola_metric_maps_voxelstatsmap.cpp`, and
+  `tests/test-mola_metric_maps_memory.cpp` (memory held by this map and by the
+  voxel index of `IncrementalPointCloud`).
 - `KeyframePointCloudMap`
 - `IncrementalPointCloud` (new 2026): sliding-window LIO local map derived from
   `mrpt::maps::CGenericPointsMap`, backed by **one** incremental spatial index

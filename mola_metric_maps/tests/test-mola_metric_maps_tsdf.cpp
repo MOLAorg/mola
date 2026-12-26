@@ -45,14 +45,14 @@ constexpr float QUERY_TOLERANC = 0.02f;
 void fill_ground_plane(mola::TSDF& map, float zPlane = .0f, float noiseSigma = .0f)
 {
   std::mt19937                    rng(1234);
-  std::normal_distribution<float> noise(.0f, noiseSigma);
+  std::normal_distribution<float> noise(.0f, 1.0f);
   const mrpt::math::TPoint3Df     sensor(.0f, .0f, SENSOR_HEIGHT);
 
   for (float x = -PLANE_SPAN; x <= PLANE_SPAN; x += PLANE_STEP)
   {
     for (float y = -PLANE_SPAN; y <= PLANE_SPAN; y += PLANE_STEP)
     {
-      const float z = zPlane + (noiseSigma > 0 ? noise(rng) : .0f);
+      const float z = zPlane + noiseSigma * noise(rng);
       map.insertPoint({x, y, z}, sensor);
     }
   }
