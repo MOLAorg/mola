@@ -1761,6 +1761,37 @@ void test_invalid_points_do_not_change_observation()
   }
 }
 
+// Clouds with one or two points, maybe since the others are not finite, have isotropic covariances:
+void test_covariances_of_few_points()
+{
+  const CloudWithInvalidPoints pts(0.f);
+
+  for (const size_t numValid : {1U, 2U})
+  {
+    std::vector<std::array<float, 6>> few(pts.valid.begin(), pts.valid.begin() + numValid);
+    appendPt(few, 0.f, std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f, 0.f, 1.f);
+
+    const auto local = makeMapFromCloud(makeCloudWithViews(few));
+    for (const bool approximate : {false, true})
+    {
+      auto       global   = makeMapFromCloud(makeCloudWithViews(few));
+      const auto pairings = pairCov2Cov(global, local, approximate);
+      ASSERT_EQUAL_(pairings.size(), numValid);
+      for (const auto& p : pairings)
+      {
+        // (I + I)^{-1}
+        for (int r = 0; r < 3; r++)
+        {
+          for (int c = 0; c < 3; c++)
+          {
+            ASSERT_NEAR_(p.cov_inv(r, c), r == c ? 0.5f : 0.f, 1e-6f);
+          }
+        }
+      }
+    }
+  }
+}
+
 // Files may have maps that kept these points, maybe with their k-d trees and covariances, which are
 // then not those of the points that are left.
 void test_load_map_with_invalid_points()
@@ -2232,6 +2263,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
 
     std::cout << "test_invalid_points_do_not_change_observation ...\n";
     test_invalid_points_do_not_change_observation();
+
+    std::cout << "test_covariances_of_few_points ...\n";
+    test_covariances_of_few_points();
 
     std::cout << "test_load_map_with_invalid_points ...\n";
     test_load_map_with_invalid_points();

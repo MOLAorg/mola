@@ -2993,7 +2993,9 @@ void KeyframePointCloudMap::KeyFrame::computeCovariancesAndDensity() const
 
   if (point_count < 3)
   {
-    // Nothing to do
+    // Too few for any plane or line: isotropic, as for the points with few neighbors below.
+    std::fill(
+        cached_cov_local_.begin(), cached_cov_local_.end(), mrpt::math::CMatrixFloat33::Identity());
     cloud_density_ = 0;
     return;
   }
