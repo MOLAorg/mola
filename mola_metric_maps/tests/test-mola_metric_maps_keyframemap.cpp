@@ -1604,61 +1604,250 @@ void test_approximate_cov_multi_kf_picks_closest()
 }
 
 // ── Points that are not finite ─────────────────────────────────────────────
-// Those of the local cloud are skipped, and the rest is paired as if they were not there. Also when
-// the matching distance depends on the range, which is not finite for them either.
-void test_invalid_local_points()
+
+/// A cloud, and the same one with points that are not finite among its own. One of each
+/// `oppositeViews` points is seen from below, if not zero, and so are the invalid ones.
+struct CloudWithInvalidPoints
 {
-  constexpr float kDz = 0.05f;
-
   std::vector<std::array<float, 6>> valid;
-  std::vector<std::array<float, 6>> withInvalid;
-  std::vector<size_t>               indices;  // of the valid points, in the cloud with all of them
-  for (const auto& p : makeGridPts(kDz))
+  std::vector<std::array<float, 6>> all;
+  size_t                            numOpposite = 0;
+
+  explicit CloudWithInvalidPoints(float z0, size_t oppositeViews = 0)
   {
-    const float bad = valid.size() % 2 == 0 ? std::numeric_limits<float>::quiet_NaN()
-                                            : std::numeric_limits<float>::infinity();
-    if (valid.size() % 3 == 0)
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+
+    for (auto p : makeGridPts(z0))
     {
-      // Those with NaN in x are not inserted in the map
-      appendPt(withInvalid, p[0], bad, p[2], p[3], p[4], p[5]);
-      appendPt(withInvalid, p[0], bad, bad, p[3], p[4], p[5]);
-    }
-    indices.push_back(withInvalid.size());
-    valid.push_back(p);
-    withInvalid.push_back(p);
-  }
+      // Not flat, so the covariances of the points are different:
+      p[2] += 0.2f * std::sin(p[0] + 2 * p[1]);
 
-  for (const bool approximate : {false, true})
-  {
-    for (const auto& maxDist :
-         {mp2p_icp::MatchingDistanceProfile(1.0f),
-          mp2p_icp::MatchingDistanceProfile(0.8f, 1.2f, 2.0f, 1.0f),
-          mp2p_icp::MatchingDistanceProfile(1e20f)})  // without limit: its square is infinite
-    {
-      auto global_m = makeMapFromCloud(makeCloudWithViews(makeGridPts(0.f)));
-      global_m.creationOptions.approximate_cov           = approximate;
-      global_m.creationOptions.use_view_direction_filter = false;
-      global_m.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
-
-      mp2p_icp::MatchedPointWithCovList expected;
-      global_m.nn_search_cov2cov(
-          makeMapFromCloud(makeCloudWithViews(valid)), mrpt::poses::CPose3D::Identity(), maxDist,
-          expected);
-      ASSERT_EQUAL_(expected.size(), valid.size());
-
-      mp2p_icp::MatchedPointWithCovList pairings;
-      global_m.nn_search_cov2cov(
-          makeMapFromCloud(makeCloudWithViews(withInvalid)), mrpt::poses::CPose3D::Identity(),
-          maxDist, pairings);
-      ASSERT_EQUAL_(pairings.size(), expected.size());
-      for (size_t i = 0; i < pairings.size(); i++)
+      const float bad = valid.size() % 2 == 0 ? nan : inf;
+      switch (valid.size() % 5)
       {
-        ASSERT_EQUAL_(pairings[i].local_idx, indices.at(expected[i].local_idx));
-        ASSERT_EQUAL_(pairings[i].global_idx, expected[i].global_idx);
-        ASSERT_(pairings[i].global == expected[i].global);
+        case 0:
+          appendPt(all, bad, p[1], p[2], 0.f, 0.f, -1.f);
+          break;
+        case 1:
+          appendPt(all, p[0], bad, p[2], 0.f, 0.f, -1.f);
+          break;
+        case 2:
+          appendPt(all, p[0], p[1], bad, 0.f, 0.f, -1.f);
+          appendPt(all, bad, bad, bad, 0.f, 0.f, -1.f);
+          break;
+        default:
+          break;
+      }
+      if (oppositeViews != 0 && valid.size() % oppositeViews == 0)
+      {
+        p[5] = -1.f;
+        numOpposite++;
+      }
+      valid.push_back(p);
+      all.push_back(p);
+    }
+  }
+};
+
+mp2p_icp::MatchedPointWithCovList pairCov2Cov(
+    mola::KeyframePointCloudMap& global, const mola::KeyframePointCloudMap& local, bool approximate,
+    const mp2p_icp::MatchingDistanceProfile& maxDist = mp2p_icp::MatchingDistanceProfile(1.0f))
+{
+  global.creationOptions.approximate_cov           = approximate;
+  global.creationOptions.use_view_direction_filter = true;
+  global.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
+
+  mp2p_icp::MatchedPointWithCovList pairings;
+  global.nn_search_cov2cov(local, mrpt::poses::CPose3D::Identity(), maxDist, pairings);
+  return pairings;
+}
+
+void assertSamePairings(
+    const mp2p_icp::MatchedPointWithCovList& a, const mp2p_icp::MatchedPointWithCovList& b)
+{
+  ASSERT_EQUAL_(a.size(), b.size());
+  for (size_t i = 0; i < a.size(); i++)
+  {
+    ASSERT_EQUAL_(a[i].local_idx, b[i].local_idx);
+    ASSERT_EQUAL_(a[i].global_idx, b[i].global_idx);
+    ASSERT_(a[i].local == b[i].local);
+    ASSERT_(a[i].global == b[i].global);
+    ASSERT_(a[i].cov_inv == b[i].cov_inv);
+  }
+}
+
+// Keyframes leave these points out, in the local map or in the reference: the pairings are those of
+// the clouds without them, and the rest of the fields of the points, as the view vectors, are kept.
+// Also if the sensor is not at the robot origin, and if the matching distance depends on the range,
+// which is not finite for them either.
+void test_invalid_points()
+{
+  const CloudWithInvalidPoints global(0.f);
+  const CloudWithInvalidPoints local(0.05f, 7);
+
+  for (const auto& sensorPose :
+       {mrpt::poses::CPose3D::Identity(), mrpt::poses::CPose3D(0.1, 0.0, 0.3, 0.2, 0.1, 0.0)})
+  {
+    const auto makeMap = [&sensorPose](const std::vector<std::array<float, 6>>& pts)
+    {
+      mrpt::obs::CObservationPointCloud obs;
+      obs.sensorPose = sensorPose;
+      obs.pointcloud = makeCloudWithViews(pts);
+
+      mola::KeyframePointCloudMap m;
+      m.creationOptions.k_correspondences_for_cov = 5;
+      m.insertObservation(obs, mrpt::poses::CPose3D::Identity());
+      return m;
+    };
+
+    for (const bool approximate : {false, true})
+    {
+      for (const auto& maxDist :
+           {mp2p_icp::MatchingDistanceProfile(1.0f),
+            mp2p_icp::MatchingDistanceProfile(0.8f, 1.2f, 2.0f, 1.0f),
+            mp2p_icp::MatchingDistanceProfile(1e20f)})  // without limit: its square is infinite
+      {
+        auto       globalValid = makeMap(global.valid);
+        auto       globalAll   = makeMap(global.all);
+        const auto localValid  = makeMap(local.valid);
+        const auto localAll    = makeMap(local.all);
+
+        const auto expected = pairCov2Cov(globalValid, localValid, approximate, maxDist);
+        ASSERT_EQUAL_(expected.size(), local.valid.size() - local.numOpposite);
+
+        assertSamePairings(pairCov2Cov(globalValid, localAll, approximate, maxDist), expected);
+        assertSamePairings(pairCov2Cov(globalAll, localValid, approximate, maxDist), expected);
       }
     }
   }
+}
+
+// The cloud of an observation may be in use elsewhere: it is never modified, and it is only copied
+// if there is something to leave out.
+void test_invalid_points_do_not_change_observation()
+{
+  const CloudWithInvalidPoints pts(0.f);
+
+  for (const bool withInvalid : {false, true})
+  {
+    const auto& cloudPts = withInvalid ? pts.all : pts.valid;
+    const auto  cloud    = makeCloudWithViews(cloudPts);
+
+    const auto useCountBefore = cloud.use_count();
+    const auto m              = makeMapFromCloud(cloud);
+    ASSERT_EQUAL_(m.point_count(), pts.valid.size());
+    ASSERT_EQUAL_(cloud.use_count(), useCountBefore + (withInvalid ? 0 : 1));
+
+    ASSERT_EQUAL_(cloud->size(), cloudPts.size());
+    for (size_t i = 0; i < cloudPts.size(); i++)
+    {
+      mrpt::math::TPoint3Df p;
+      cloud->getPointFast(i, p.x, p.y, p.z);
+      ASSERT_EQUAL_(std::isfinite(p.x), std::isfinite(cloudPts[i][0]));
+      ASSERT_EQUAL_(std::isfinite(p.y), std::isfinite(cloudPts[i][1]));
+      ASSERT_EQUAL_(std::isfinite(p.z), std::isfinite(cloudPts[i][2]));
+    }
+  }
+}
+
+// Files may have maps that kept these points, maybe with their k-d trees and covariances, which are
+// then not those of the points that are left.
+void test_load_map_with_invalid_points()
+{
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+
+  // Points that are not valid in the file:
+  const auto isInvalid = [](size_t i) { return i % 4 == 1; };
+
+  const auto                        pts = makeGridPts(0.f);
+  std::vector<std::array<float, 6>> validPts;
+  for (size_t i = 0; i < pts.size(); i++)
+  {
+    if (!isInvalid(i))
+    {
+      validPts.push_back(pts[i]);
+    }
+  }
+
+  for (const bool baked : {false, true})
+  {
+    for (const bool approximate : {false, true})
+    {
+      // The keyframe shares this cloud, so changing it later gives a map as those of these files:
+      const auto cloud                            = makeCloudWithViews(pts);
+      auto       saved                            = makeMapFromCloud(cloud);
+      saved.creationOptions.serialize_kdtrees     = baked;
+      saved.creationOptions.serialize_covariances = baked;
+      for (size_t i = 0; i < pts.size(); i++)
+      {
+        if (isInvalid(i))
+        {
+          cloud->setPointFast(i, i % 8 == 1 ? nan : pts[i][0], nan, pts[i][2]);
+        }
+      }
+      ASSERT_EQUAL_(saved.point_count(), pts.size());
+
+      mrpt::io::CMemoryStream buf;
+      auto                    ar = mrpt::serialization::archiveFrom(buf);
+      ar << saved;
+      buf.Seek(0);
+      mola::KeyframePointCloudMap loaded;
+      ar >> loaded;
+
+      ASSERT_EQUAL_(loaded.point_count(), validPts.size());
+
+      // As the reference, and as the local map:
+      auto valid = makeMapFromCloud(makeCloudWithViews(validPts));
+      auto other = makeMapFromCloud(makeCloudWithViews(makeGridPts(0.05f)));
+      assertSamePairings(
+          pairCov2Cov(loaded, other, approximate), pairCov2Cov(valid, other, approximate));
+
+      const auto pairings = pairCov2Cov(other, loaded, approximate);
+      ASSERT_EQUAL_(pairings.size(), validPts.size());
+      assertSamePairings(pairings, pairCov2Cov(other, valid, approximate));
+    }
+  }
+}
+
+// Nothing is closest to a point that is not finite, or so far that the distance overflows.
+void test_single_search_without_result()
+{
+  constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+  constexpr float inf = std::numeric_limits<float>::infinity();
+
+  float    distSqr = 0;
+  uint64_t idx     = 0;
+
+  auto m = makeMapFromCloud(makeCloudWithViews(makeGridPts()));
+  m.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
+
+  mrpt::math::TPoint3Df result3D;
+  mrpt::math::TPoint2Df result2D;
+  for (const float bad : {nan, inf, -inf, 1e25f, -1e25f})
+  {
+    ASSERT_(!m.nn_single_search({bad, bad, bad}, result3D, distSqr, idx));
+    ASSERT_(!m.nn_single_search({0.f, bad, 0.f}, result3D, distSqr, idx));
+    ASSERT_(!m.nn_single_search({bad, bad}, result2D, distSqr, idx));
+    ASSERT_(!m.nn_single_search({0.f, bad}, result2D, distSqr, idx));
+  }
+
+  // Others are found, also from far away:
+  ASSERT_(m.nn_single_search({1.1f, 0.5f, 0.2f}, result3D, distSqr, idx));
+  ASSERT_(result3D == mrpt::math::TPoint3Df(1.f, 0.5f, 0.f));
+  ASSERT_NEAR_(distSqr, 0.05f, 1e-5f);
+  ASSERT_EQUAL_(idx, 23U);
+  ASSERT_(m.nn_single_search({1.1f, 0.5f}, result2D, distSqr, idx));
+  ASSERT_(result2D == mrpt::math::TPoint2Df(1.f, 0.5f));
+  ASSERT_NEAR_(distSqr, 0.01f, 1e-5f);
+  ASSERT_EQUAL_(idx, 23U);
+  ASSERT_(m.nn_single_search({1e15f, 0.f, 0.f}, result3D, distSqr, idx));
+
+  // A map without points:
+  auto empty = makeMapFromCloud(makeCloudWithViews({}));
+  empty.icp_get_prepared_as_global(mrpt::poses::CPose3D::Identity());
+  ASSERT_(!empty.nn_single_search({0.f, 0.f, 0.f}, result3D, distSqr, idx));
+  ASSERT_(!empty.nn_single_search({0.f, 0.f}, result2D, distSqr, idx));
 }
 
 // A sensor may give a cloud in which all the points are invalid: that keyframe is skipped.
@@ -1968,8 +2157,17 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     std::cout << "test_approximate_cov_mode_switch_invalidates_cache ...\n";
     test_approximate_cov_mode_switch_invalidates_cache();
 
-    std::cout << "test_invalid_local_points ...\n";
-    test_invalid_local_points();
+    std::cout << "test_invalid_points ...\n";
+    test_invalid_points();
+
+    std::cout << "test_invalid_points_do_not_change_observation ...\n";
+    test_invalid_points_do_not_change_observation();
+
+    std::cout << "test_load_map_with_invalid_points ...\n";
+    test_load_map_with_invalid_points();
+
+    std::cout << "test_single_search_without_result ...\n";
+    test_single_search_without_result();
 
     std::cout << "test_keyframe_without_valid_points ...\n";
     test_keyframe_without_valid_points();

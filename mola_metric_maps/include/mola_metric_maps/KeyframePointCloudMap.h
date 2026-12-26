@@ -54,7 +54,8 @@ namespace mola
  * points already motion compensated (deskewed). This is typically produced by
  * an `mp2p_icp::Generator` plus optional filter pipeline. As in MRPT, points are
  * in the sensor frame, placed on the vehicle by the observation `sensorPose`;
- * keyframes store them in the vehicle `base_link` frame.
+ * keyframes store them in the vehicle `base_link` frame. Points that are not
+ * finite are left out, so the local indices of the pairings refer to the rest.
  *
  * ## Per-keyframe data
  * Each `KeyFrame` holds:
@@ -681,12 +682,12 @@ class KeyframePointCloudMap : public mrpt::maps::CMetricMap,
 
     /** Local metric map for this key-frame. Points are already transformed from the sensor frame
      * to the vehicle ("base_link") frame.
+     *
+     * Points that are not finite are left out: in that case, a copy is kept instead of `pc`, which
+     * is never modified. This way, points have the same index in this cloud, in its copy in the
+     * global frame and in the covariances.
      */
-    void pointcloud(const mrpt::maps::CPointsMap::Ptr& pc)
-    {
-      pointcloud_ = pc;
-      invalidateCache();
-    }
+    void pointcloud(const mrpt::maps::CPointsMap::Ptr& pc);
 
     [[nodiscard]] const mrpt::maps::CPointsMap::Ptr& pointcloud() const { return pointcloud_; }
 
