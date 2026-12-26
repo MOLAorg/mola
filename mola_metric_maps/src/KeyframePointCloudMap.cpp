@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>  // std::distance
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>  // std::accumulate
@@ -79,6 +80,64 @@ mrpt::maps::CPointsMap::Ptr cloudInRobotFrame(const mrpt::obs::CObservationPoint
   ASSERT_(out);
   // insertAnotherMap() also rotates view_{x,y,z}:
   out->insertAnotherMap(obs.pointcloud.get(), obs.sensorPose);
+  return out;
+}
+
+bool isFinitePoint(float x, float y, float z)
+{
+  return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+}
+
+/// Whether there is anything to search for in a cloud. Usually, the first point already tells.
+bool hasValidPoints(const mrpt::maps::CPointsMap& pc)
+{
+  const auto& xs = pc.getPointsBufferRef_x();
+  const auto& ys = pc.getPointsBufferRef_y();
+  const auto& zs = pc.getPointsBufferRef_z();
+  for (size_t i = 0; i < xs.size(); i++)
+  {
+    if (isFinitePoint(xs[i], ys[i], zs[i]))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The same cloud if all its points are finite. Otherwise, a copy with only those that are, since
+ *  others may be using the given one. */
+mrpt::maps::CPointsMap::Ptr withoutInvalidPoints(const mrpt::maps::CPointsMap::Ptr& pc)
+{
+  const auto&  xs      = pc->getPointsBufferRef_x();
+  const auto&  ys      = pc->getPointsBufferRef_y();
+  const auto&  zs      = pc->getPointsBufferRef_z();
+  const size_t nPoints = xs.size();
+
+  size_t firstInvalid = 0;
+  while (firstInvalid < nPoints &&
+         isFinitePoint(xs[firstInvalid], ys[firstInvalid], zs[firstInvalid]))
+  {
+    firstInvalid++;
+  }
+  if (firstInvalid == nPoints)
+  {
+    return pc;
+  }
+
+  // Same class as the input, to keep all its point fields:
+  auto out =
+      std::dynamic_pointer_cast<mrpt::maps::CPointsMap>(pc->GetRuntimeClass()->createObject());
+  ASSERT_(out);
+  out->registerPointFieldsFrom(*pc);
+  out->reserve(nPoints);
+  const auto ctx = out->prepareForInsertPointsFrom(*pc);
+  for (size_t i = 0; i < nPoints; i++)
+  {
+    if (isFinitePoint(xs[i], ys[i], zs[i]))
+    {
+      out->insertPointFrom(i, ctx);
+    }
+  }
   return out;
 }
 }  // namespace
@@ -304,6 +363,8 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
               // Install the precomputed index so the first query does not rebuild
               // it. Points were just deserialized above (which marks the tree
               // outdated), so this must come after kf.pointcloud(pc).
+              // If that left out invalid points, the keyframe has another cloud
+              // instead of pc, so this index is not used and it will be rebuilt.
               try
               {
                 pc->kdtree_load_index_3D(ss);
@@ -321,7 +382,9 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
           // v3: optional cached per-point local-frame covariances (see
           // serializeTo). Always consume the flag byte + data so the stream stays
           // aligned. Install them (after kf.pointcloud(pc), which cleared caches)
-          // so computeCovariancesAndDensity() becomes a no-op.
+          // so computeCovariancesAndDensity() becomes a no-op. If that left out
+          // invalid points, they are not those of the points of the keyframe, whose
+          // cloud is not pc: they are computed again.
           if (version >= 3)
           {
             const auto hasCov = in.ReadAs<uint8_t>();
@@ -333,7 +396,10 @@ void KeyframePointCloudMap::serializeFrom(mrpt::serialization::CArchive& in, uin
               {
                 in >> covs[c];
               }
-              kf.installCovariancesLocal(std::move(covs));
+              if (kf.pointcloud() == pc)
+              {
+                kf.installCovariancesLocal(std::move(covs));
+              }
             }
           }
         }
@@ -454,8 +520,25 @@ bool KeyframePointCloudMap::nn_single_search(
   auto lck = mrpt::lockHelper(*state_mtx_);
 
   ASSERT_(cached_.icp_search_submap);
-  return cached_.icp_search_submap->pointcloud()->nn_single_search(
-      query, result, out_dist_sqr, resultIndexOrID);
+  const auto& pc = *cached_.icp_search_submap->pointcloud();
+  if (!hasValidPoints(pc))
+  {
+    return false;
+  }
+
+  // The distance is not changed if there is no closest point, for queries that are not finite, or
+  // so far that its square overflows. The index is not valid then:
+  constexpr float NOT_FOUND = std::numeric_limits<float>::max();
+
+  out_dist_sqr     = NOT_FOUND;
+  const size_t idx = pc.kdTreeClosestPoint3D(query.x, query.y, query.z, out_dist_sqr);
+  if (out_dist_sqr == NOT_FOUND)
+  {
+    return false;
+  }
+  pc.getPointFast(idx, result.x, result.y, result.z);
+  resultIndexOrID = idx;
+  return true;
 }
 
 bool KeyframePointCloudMap::nn_single_search(
@@ -465,8 +548,26 @@ bool KeyframePointCloudMap::nn_single_search(
   auto lck = mrpt::lockHelper(*state_mtx_);
 
   ASSERT_(cached_.icp_search_submap);
-  return cached_.icp_search_submap->pointcloud()->nn_single_search(
-      query, result, out_dist_sqr, resultIndexOrID);
+  const auto& pc = *cached_.icp_search_submap->pointcloud();
+  if (!hasValidPoints(pc))
+  {
+    return false;
+  }
+
+  // The distance is not changed if there is no closest point, for queries that are not finite, or
+  // so far that its square overflows. The index is not valid then:
+  constexpr float NOT_FOUND = std::numeric_limits<float>::max();
+
+  out_dist_sqr     = NOT_FOUND;
+  const size_t idx = pc.kdTreeClosestPoint2D(query.x, query.y, out_dist_sqr);
+  if (out_dist_sqr == NOT_FOUND)
+  {
+    return false;
+  }
+  float ignoredZ = 0;
+  pc.getPointFast(idx, result.x, result.y, ignoredZ);
+  resultIndexOrID = idx;
+  return true;
 }
 
 void KeyframePointCloudMap::nn_multiple_search(
@@ -919,27 +1020,6 @@ void KeyframePointCloudMap::nn_search_cov2cov(
 
 namespace
 {
-bool isFinitePoint(float x, float y, float z)
-{
-  return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
-}
-
-/// Whether there is anything to search for in a cloud. Usually, the first point already tells.
-bool hasValidPoints(const mrpt::maps::CPointsMap& pc)
-{
-  const auto& xs = pc.getPointsBufferRef_x();
-  const auto& ys = pc.getPointsBufferRef_y();
-  const auto& zs = pc.getPointsBufferRef_z();
-  for (size_t i = 0; i < xs.size(); i++)
-  {
-    if (isFinitePoint(xs[i], ys[i], zs[i]))
-    {
-      return true;
-    }
-  }
-  return false;
-}
-
 /// Whether the raw (not regularized) neighborhood of point `idx` of `pc` is
 /// flat, over the same neighborhood the per-point covariances are fitted on.
 /// Used by the SurfaceSide view-direction filter.
@@ -2804,6 +2884,12 @@ bool KeyframePointCloudMap::internal_canComputeObservationLikelihood(
 
 //  =========== KeyFrame ============
 
+void KeyframePointCloudMap::KeyFrame::pointcloud(const mrpt::maps::CPointsMap::Ptr& pc)
+{
+  pointcloud_ = withoutInvalidPoints(pc);
+  invalidateCache();
+}
+
 void KeyframePointCloudMap::KeyFrame::updateBBox() const
 {
   if (!pointcloud_)
@@ -2907,7 +2993,9 @@ void KeyframePointCloudMap::KeyFrame::computeCovariancesAndDensity() const
 
   if (point_count < 3)
   {
-    // Nothing to do
+    // Too few for any plane or line: isotropic, as for the points with few neighbors below.
+    std::fill(
+        cached_cov_local_.begin(), cached_cov_local_.end(), mrpt::math::CMatrixFloat33::Identity());
     cloud_density_ = 0;
     return;
   }
