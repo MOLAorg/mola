@@ -36,6 +36,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -713,6 +714,58 @@ void test_kdtree_bake_roundtrip_memory()
 }
 
 // -------------------------------------------------------------------------
+// Former versions could save a map with NaN coordinates, and a k-d tree built
+// with them. Those points are left out on load, and the tree is built again.
+void test_load_kdtree_baked_with_nan()
+{
+  constexpr float       MARK       = 12.34567f;  // to find it in the stream
+  constexpr float       NaN        = std::numeric_limits<float>::quiet_NaN();
+  constexpr size_t      NUM_POINTS = 2000;
+  mrpt::math::TPoint3Df p;
+
+  const auto valid = randomCloud(NUM_POINTS, {0, 0, 0}, 5.0);
+
+  mola::IncrementalPointCloud map;
+  map.creationOptions.serialize_kdtree = true;
+  useIndex(map, mola::PointIndexType::KDTree);
+  mola::IncrementalPointCloud expected;
+  useIndex(expected, mola::PointIndexType::KDTree);
+  for (size_t i = 0; i < NUM_POINTS; i++)
+  {
+    valid->getPointFast(i, p.x, p.y, p.z);
+    const bool isMarked = i % 10 == 3;
+    map.insertPoint(p.x, isMarked ? MARK : p.y, p.z);
+    if (!isMarked)
+    {
+      expected.insertPoint(p.x, p.y, p.z);
+    }
+  }
+
+  mrpt::io::CMemoryStream buf;
+  auto                    arch = mrpt::serialization::archiveFrom(buf);
+  arch << map;
+
+  auto*  data       = static_cast<uint8_t*>(buf.getRawBufferData());
+  size_t numChanged = 0;
+  for (size_t i = 0; i + sizeof(float) <= buf.getTotalBytesCount(); i++)
+  {
+    if (std::memcmp(data + i, &MARK, sizeof(float)) == 0)
+    {
+      std::memcpy(data + i, &NaN, sizeof(float));
+      numChanged++;
+    }
+  }
+  ASSERT_GE_(numChanged, NUM_POINTS / 10);
+
+  buf.Seek(0);
+  mola::IncrementalPointCloud loaded;
+  arch >> loaded;
+  ASSERT_EQUAL_(loaded.livePointCount(), expected.livePointCount());
+  ASSERT_EQUAL_(loaded.size(), expected.livePointCount());
+  assertSameNNResults(expected, loaded, 1000, 5.0);
+}
+
+// -------------------------------------------------------------------------
 // Same as above, but through a real temporary file on disk (as the
 // mm-ipc-bake-kdtree CLI tool does), and with the k-d tree parameters
 // intentionally different between the baking map and the loaded one
@@ -1241,6 +1294,42 @@ void test_fields_of_all_types_in_recycled_slots()
   check(map, 20);
 }
 
+// An observation with coordinates only: the other fields of its points are zero,
+// also for those in the slots of removed points.
+void test_observation_without_fields_in_recycled_slots()
+{
+  mola::IncrementalPointCloud map;
+  map.insertObservation(observationWithAllFieldTypes(1, 100));
+  map.keepOnlyPointsNear({0.0f, 0.0f, 0.0f}, 50.5);
+  ASSERT_EQUAL_(map.recyclableSlotCount(), 50U);
+
+  constexpr size_t                    NUM_POINTS = 200;
+  mrpt::obs::CObservationRotatingScan scan;
+  scan.rowCount    = 1;
+  scan.columnCount = NUM_POINTS;
+  scan.rangeImage.resize(1, NUM_POINTS);
+  scan.rangeImage.fill(1);
+  scan.organizedPoints.resize(1, NUM_POINTS);
+  for (size_t i = 0; i < NUM_POINTS; i++)
+  {
+    scan.organizedPoints(0, i) = {static_cast<float>(i), 3.0f, 1.0f};
+  }
+  map.insertObservation(scan);
+
+  const auto live = map.liveCompactedCopy();
+  ASSERT_EQUAL_(live->size(), 50U + NUM_POINTS);
+  for (size_t i = 0; i < live->size(); i++)
+  {
+    const bool isOld = live->getPointsBufferRef_y()[i] == 0.0f;
+    const auto id    = isOld ? static_cast<uint32_t>(live->getPointsBufferRef_x()[i]) : 0U;
+    ASSERT_EQUAL_(live->getPointField_float(i, "f"), static_cast<float>(id));
+    ASSERT_EQUAL_(live->getPointField_double(i, "d"), static_cast<double>(id));
+    ASSERT_EQUAL_(live->getPointField_uint16(i, "u16"), static_cast<uint16_t>(id));
+    ASSERT_EQUAL_(live->getPointField_uint8(i, "u8"), static_cast<uint8_t>(id));
+    ASSERT_EQUAL_(live->getPointField_uint32(i, "u32"), id);
+  }
+}
+
 struct ViewFilterSetup
 {
   mola::ViewDirectionFilter mode        = mola::ViewDirectionFilter::MaxAngle;
@@ -1653,6 +1742,31 @@ void test_radius_search_far_from_map(mola::PointIndexType type)
     }
   }
 
+  // The smallest radius that takes the closest point, which may be the corner of
+  // the box of the map. Its distance is rounded, and may be below the exact one:
+  for (int i = 0; i < 2000; i++)
+  {
+    const auto coord = [](double maxAbs)
+    { return static_cast<float>(rng.drawUniform(-maxAbs, maxAbs)); };
+
+    mola::IncrementalPointCloud onePoint;
+    useIndex(onePoint, type);
+    onePoint.insertPoint(coord(50.0), coord(50.0), coord(50.0));
+
+    const mrpt::math::TPoint3Df q(coord(1000.0), coord(1000.0), coord(1000.0));
+    mrpt::math::TPoint3Df       closest;
+    float                       sqrDist = 0;
+    uint64_t                    id      = 0;
+    ASSERT_(onePoint.nn_single_search(q, closest, sqrDist, id));
+
+    std::vector<mrpt::math::TPoint3Df> pts;
+    std::vector<float>                 dists;
+    std::vector<uint64_t>              ids;
+    const float smallestRadius = std::nextafter(sqrDist, std::numeric_limits<float>::max());
+    onePoint.nn_radius_search(q, smallestRadius, pts, dists, ids, 0 /*maxPoints*/);
+    ASSERT_EQUAL_(ids.size(), 1U);
+  }
+
   const auto timeOfSearches = [&map](const mrpt::math::TPoint3Df& center)
   {
     std::vector<mrpt::math::TPoint3Df> pts;
@@ -1724,21 +1838,24 @@ void test_index_edge_cases(mola::PointIndexType type, bool async)
 
 // -------------------------------------------------------------------------
 // The closest point is right outside of the voxel of the query, and another one
-// inside of it is farther by just a few units in the last place.
+// inside of it is farther by just a few units in the last place. The query is
+// closer to that face of the voxel than to the others.
 void test_neighbor_right_outside_of_query_voxel(mola::PointIndexType type)
 {
-  const mrpt::math::TPoint3Df query(0.5f, 0.5f, 0.5f);
-  constexpr float             sqrDistOutside = 0.25f;
+  constexpr float sqrDistOutside = 0.0625f;
 
   for (int axis = 0; axis < 3; axis++)
   {
     for (const bool upperSide : {false, true})
     {
+      mrpt::math::TPoint3Df query(0.5f, 0.5f, 0.5f);
+      query[axis] = upperSide ? 0.75f : 0.25f;
+
       auto outside  = query;
       outside[axis] = upperSide ? 1.0f : -1e-9f;
       auto inside   = query;
-      inside[axis] += 0.3000003f;
-      inside[(axis + 1) % 3] += 0.4000003f;
+      inside[(axis + 1) % 3] += 0.1500003f;
+      inside[(axis + 2) % 3] += 0.2000004f;
 
       mola::IncrementalPointCloud map;
       map.creationOptions.index_voxel_size = 1.0f;
@@ -1756,7 +1873,7 @@ void test_neighbor_right_outside_of_query_voxel(mola::PointIndexType type)
       std::vector<mrpt::math::TPoint3Df> pts;
       std::vector<float>                 dists;
       std::vector<uint64_t>              ids;
-      map.nn_radius_search(query, 0.2500003f, pts, dists, ids, 0 /*maxPoints*/);
+      map.nn_radius_search(query, 0.0625001f, pts, dists, ids, 0 /*maxPoints*/);
       ASSERT_EQUAL_(ids.size(), 1U);
       ASSERT_EQUAL_(ids[0], 1U);
     }
@@ -1871,12 +1988,15 @@ void test_non_finite_coordinates()
       scan.organizedPoints(0, 2) = {4.0f, 5.0f, 6.0f};
       scan.organizedPoints(0, 3) = {1.0f, 2.0f, NaN};
 
+      // All the points of the map are indexed again, also those of before:
       mola::IncrementalPointCloud map;
       map.insertionOptions.addToExistingPointsMap = false;
       useIndex(map, type, async);
+      map.insertPoint(7.0f, 8.0f, 9.0f);
+      map.insertPoint(7.0f, NaN, 9.0f);
       map.insertObservation(scan);
-      ASSERT_EQUAL_(map.livePointCount(), 2U);
-      ASSERT_EQUAL_(map.size(), 2U);
+      ASSERT_EQUAL_(map.livePointCount(), 3U);
+      ASSERT_EQUAL_(map.size(), 3U);
     }
 
     // Point by point they stay in the storage, but not in the index:
@@ -1997,6 +2117,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_min_distance_against_reference(mola::PointIndexType::VoxelHash);
     test_min_distance_against_reference(mola::PointIndexType::KDTree);
     test_kdtree_bake_roundtrip_memory();
+    test_load_kdtree_baked_with_nan();
     test_kdtree_bake_roundtrip_file();
     test_kdtree_bake_then_clear_and_reinsert();
     test_kdtree_bake_then_modify();
@@ -2018,6 +2139,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_view_fields_in_map_frame();
     test_view_fields_in_recycled_slots();
     test_fields_of_all_types_in_recycled_slots();
+    test_observation_without_fields_in_recycled_slots();
     test_view_direction_filter();
     test_view_filter_surface_side();
     test_view_filter_surface_side_gravity_aligned();

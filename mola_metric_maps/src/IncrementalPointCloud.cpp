@@ -811,6 +811,11 @@ bool IncrementalPointCloud::internal_insertObservation(
   // the standard insertionOptions, e.g. minDistBetweenLaserPoints):
   const bool ok = CPointsMap::internal_insertObservation(obs, robotPose);
 
+  // Depending on the type of observation and the MRPT version, it may add
+  // coordinates only. Fill in the other fields of the new points with zeros,
+  // since points are moved below with all their fields:
+  resize(m_x.size());
+
   // The base class only skips the points whose x is NaN:
   dropNewNonFinitePoints(insertionOptions.addToExistingPointsMap ? before : 0);
 
@@ -1715,6 +1720,10 @@ void IncrementalPointCloud::serializeFrom(mrpt::serialization::CArchive& in, uin
       // Copies points and all per-point fields (clearing us first):
       CPointsMap::operator=(*tmp);
 
+      // Former versions let some in. A tree saved with them is not well ordered:
+      dropNewNonFinitePoints(0);
+      const bool hadNonFinitePoints = m_x.size() != tmp->size();
+
       // v2 only adds a guarantee: view-direction fields are in this map's
       // frame. Before it they were stored as inserted, i.e. each in the sensor
       // frame of its own insertion, so they are dropped rather than trusted:
@@ -1746,7 +1755,7 @@ void IncrementalPointCloud::serializeFrom(mrpt::serialization::CArchive& in, uin
           // and install the baked topology instead of bulk-rebuilding it.
           // A map using the voxel index (e.g. one written before that option
           // existed, which now defaults to it) has no use for it.
-          if (creationOptions.index_type == PointIndexType::KDTree)
+          if (creationOptions.index_type == PointIndexType::KDTree && !hadNonFinitePoints)
           {
             try
             {
