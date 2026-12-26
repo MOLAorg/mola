@@ -58,6 +58,8 @@
 #include "IncrementalKDTree.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <istream>
 #include <ostream>
 #include <stdexcept>
@@ -130,15 +132,24 @@ class IncrementalKDTreeImpl : public mola::internal::IncrementalKDTree
     markContentChanged();
   }
 
-  void addPoint(uint32_t index) override
-  {
-    index_->addPoint(index);
-    markContentChanged();
-  }
+  void addPoint(uint32_t index) override { addPoints(index, index); }
 
   void addPoints(uint32_t firstIndex, uint32_t lastIndex) override
   {
-    index_->addPoints(firstIndex, lastIndex);
+    // Each run of finite points at once. The tree has no place for the others:
+    for (uint64_t i = firstIndex; i <= lastIndex; i++)
+    {
+      if (!isFinite(i))
+      {
+        continue;
+      }
+      const uint64_t first = i;
+      while (i < lastIndex && isFinite(i + 1))
+      {
+        i++;
+      }
+      index_->addPoints(static_cast<uint32_t>(first), static_cast<uint32_t>(i));
+    }
     markContentChanged();
   }
 
@@ -248,6 +259,12 @@ class IncrementalKDTreeImpl : public mola::internal::IncrementalKDTree
   }
 
  private:
+  [[nodiscard]] bool isFinite(std::size_t index) const
+  {
+    return std::isfinite(data_.coords[0][index]) && std::isfinite(data_.coords[1][index]) &&
+           std::isfinite(data_.coords[2][index]);
+  }
+
   void createIndex()
   {
     index_ = std::make_unique<INDEX>(3, data_, params_);

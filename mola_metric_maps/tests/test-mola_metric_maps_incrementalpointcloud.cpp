@@ -34,6 +34,9 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace
@@ -1607,6 +1610,84 @@ void test_index_edge_cases(mola::PointIndexType type, bool async)
 }
 
 // -------------------------------------------------------------------------
+// Points with any coordinate that is not finite are left out of the map, and
+// all the indices keep the same points.
+void test_non_finite_coordinates()
+{
+  constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+  constexpr float INF = std::numeric_limits<float>::infinity();
+
+  const std::vector<mrpt::math::TPoint3Df> invalidPoints = {
+      {NaN, 1.0f, 2.0f}, {1.0f, NaN, 2.0f}, {1.0f, 2.0f, NaN}, {NaN, NaN, NaN},
+      {INF, 1.0f, 2.0f}, {1.0f, INF, 2.0f}, {1.0f, 2.0f, -INF}};
+  constexpr std::size_t NUM_VALID = 700;
+
+  mrpt::obs::CObservationPointCloud obs;
+  {
+    const auto valid = randomCloud(NUM_VALID, {0, 0, 0}, 5.0);
+    auto       pts   = mrpt::maps::CSimplePointsMap::Create();
+    for (std::size_t i = 0; i < NUM_VALID; i++)
+    {
+      mrpt::math::TPoint3Df p;
+      valid->getPointFast(i, p.x, p.y, p.z);
+      pts->insertPoint(p.x, p.y, p.z);
+      if (i % 10 == 5)
+      {
+        const auto& bad = invalidPoints[(i / 10) % invalidPoints.size()];
+        pts->insertPoint(bad.x, bad.y, bad.z);
+      }
+    }
+    obs.pointcloud = pts;
+  }
+
+  for (const auto& [type, async] : std::vector<std::pair<mola::PointIndexType, bool>>{
+           {mola::PointIndexType::VoxelHash, false},
+           {mola::PointIndexType::KDTree, false},
+           {mola::PointIndexType::KDTree, true}})
+  {
+    std::cout << "[non-finite coordinates] " << indexName(type, async) << "\n";
+
+    for (const double minDistance : {0.0, 0.01})
+    {
+      mola::IncrementalPointCloud map;
+      map.creationOptions.min_distance_between_points = minDistance;
+      useIndex(map, type, async);
+      map.insertObservation(obs);
+      ASSERT_EQUAL_(map.livePointCount(), NUM_VALID);
+      ASSERT_EQUAL_(map.size(), NUM_VALID);
+
+      // More neighbors than points, so any point that is indexed would show up:
+      std::vector<mrpt::math::TPoint3Df> pts;
+      std::vector<float>                 dists;
+      std::vector<uint64_t>              ids;
+      map.nn_multiple_search({0.1f, 0.2f, 0.3f}, NUM_VALID + 50, pts, dists, ids);
+      ASSERT_EQUAL_(ids.size(), NUM_VALID);
+
+      const auto refAll = bruteForceReference(map);
+      for (int i = 0; i < 100; i++)
+      {
+        const mrpt::math::TPoint3Df q = {
+            static_cast<float>(rng.drawUniform(-6.0, 6.0)),
+            static_cast<float>(rng.drawUniform(-6.0, 6.0)),
+            static_cast<float>(rng.drawUniform(-6.0, 6.0))};
+        checkQueryAgainstReference(map, *refAll, q, 4.0f);
+      }
+
+      map.keepOnlyPointsNear({0.0f, 0.0f, 0.0f}, 3.0);
+      const auto ref = bruteForceReference(map);
+      ASSERT_EQUAL_(map.livePointCount(), ref->size());
+      checkQueryAgainstReference(map, *ref, {0.1f, 0.2f, 0.3f}, 4.0f, 20);
+    }
+
+    // Point by point they stay in the storage, but not in the index:
+    mola::IncrementalPointCloud map;
+    useIndex(map, type, async);
+    insertPoints(map, *std::dynamic_pointer_cast<mrpt::maps::CSimplePointsMap>(obs.pointcloud));
+    ASSERT_EQUAL_(map.livePointCount(), NUM_VALID);
+  }
+}
+
+// -------------------------------------------------------------------------
 // A point the voxel index cannot bucket (more than 2^30 voxels away from the
 // origin) is left out of it, as a non-finite one is, without disturbing the
 // others; a query that far is still answered.
@@ -1725,6 +1806,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
     test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
     test_index_edge_cases(mola::PointIndexType::KDTree, false);
+    test_non_finite_coordinates();
     test_voxel_index_unindexable_points();
     test_index_options();
     test_kdtree_bake_skipped_for_voxel_index();

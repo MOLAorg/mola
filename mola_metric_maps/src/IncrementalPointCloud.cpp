@@ -623,13 +623,37 @@ void IncrementalPointCloud::dropAppendedPointsNearExisting(std::size_t firstAppe
   }
 #endif
 
-  // Compacts the kept points towards the start of the appended range:
-  std::size_t kept = firstAppended;
+  dropAppendedPoints(firstAppended, isNearExisting);
+}
+
+void IncrementalPointCloud::dropAppendedNonFinitePoints(std::size_t firstAppended)
+{
+  const std::size_t n = m_x.size();
+  if (firstAppended != indexed_up_to_ || n <= firstAppended)
+  {
+    return;
+  }
+
+  std::vector<uint8_t> isNonFinite(n - firstAppended, 0);
   for (std::size_t i = firstAppended; i < n; i++)
   {
-    if (isNearExisting[i - firstAppended] != 0)
+    const bool isFinite = std::isfinite(m_x[i]) && std::isfinite(m_y[i]) && std::isfinite(m_z[i]);
+    isNonFinite[i - firstAppended] = isFinite ? 0 : 1;
+  }
+  dropAppendedPoints(firstAppended, isNonFinite);
+}
+
+void IncrementalPointCloud::dropAppendedPoints(
+    std::size_t firstAppended, const std::vector<uint8_t>& isDropped)
+{
+  // Compacts the kept points towards the start of the appended range:
+  const std::size_t n    = m_x.size();
+  std::size_t       kept = firstAppended;
+  for (std::size_t i = firstAppended; i < n; i++)
+  {
+    if (isDropped[i - firstAppended] != 0)
     {
-      continue;  // an existing point is close enough
+      continue;
     }
     if (kept != i)
     {
@@ -781,6 +805,9 @@ bool IncrementalPointCloud::internal_insertObservation(
 
   if (insertionOptions.addToExistingPointsMap)
   {
+    // The base class only skips the points whose x is NaN:
+    dropAppendedNonFinitePoints(before);
+
     if (creationOptions.min_distance_between_points > 0)
     {
       dropAppendedPointsNearExisting(before);
