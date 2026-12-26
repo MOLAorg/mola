@@ -631,13 +631,37 @@ void IncrementalPointCloud::dropAppendedPointsNearExisting(std::size_t firstAppe
   }
 #endif
 
+  dropAppendedPoints(firstAppended, isNearExisting);
+}
+
+void IncrementalPointCloud::dropNewNonFinitePoints(std::size_t firstNew)
+{
+  const std::size_t n = m_x.size();
+  if (n <= firstNew)
+  {
+    return;
+  }
+
+  std::vector<uint8_t> isNonFinite(n - firstNew, 0);
+  for (std::size_t i = firstNew; i < n; i++)
+  {
+    const bool isFinite = std::isfinite(m_x[i]) && std::isfinite(m_y[i]) && std::isfinite(m_z[i]);
+    isNonFinite[i - firstNew] = isFinite ? 0 : 1;
+  }
+  dropAppendedPoints(firstNew, isNonFinite);
+}
+
+void IncrementalPointCloud::dropAppendedPoints(
+    std::size_t firstAppended, const std::vector<uint8_t>& isDropped)
+{
   // Compacts the kept points towards the start of the appended range:
-  std::size_t kept = firstAppended;
+  const std::size_t n    = m_x.size();
+  std::size_t       kept = firstAppended;
   for (std::size_t i = firstAppended; i < n; i++)
   {
-    if (isNearExisting[i - firstAppended] != 0)
+    if (isDropped[i - firstAppended] != 0)
     {
-      continue;  // an existing point is close enough
+      continue;
     }
     if (kept != i)
     {
@@ -786,6 +810,9 @@ bool IncrementalPointCloud::internal_insertObservation(
   // Let the base class do the observation-type-specific work (it also honors
   // the standard insertionOptions, e.g. minDistBetweenLaserPoints):
   const bool ok = CPointsMap::internal_insertObservation(obs, robotPose);
+
+  // The base class only skips the points whose x is NaN:
+  dropNewNonFinitePoints(insertionOptions.addToExistingPointsMap ? before : 0);
 
   if (insertionOptions.addToExistingPointsMap)
   {

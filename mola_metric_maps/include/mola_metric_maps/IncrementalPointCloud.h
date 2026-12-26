@@ -112,6 +112,10 @@ class IncrementalKDTree;
  * hold their coordinates; that fraction is bounded by
  * `TCreationOptions::alpha_deleted`.
  *
+ * Points with a NaN or infinite coordinate are never part of the map, whatever
+ * the index: insertObservation() drops them, and those added in any other way
+ * have a storage slot but are not indexed.
+ *
  * ## The inherited static k-d tree is disabled
  * `CPointsMap` also carries the cached, rebuilt-from-scratch index of
  * `mrpt::math::KDTreeCapable` (`kdTreeNClosestPoint3D*()` and friends). That
@@ -642,6 +646,16 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
    *  lie closer than `min_distance_between_points` to an indexed point.
    */
   void dropAppendedPointsNearExisting(std::size_t firstAppended);
+
+  /** Drops the points from `firstNew` on (not indexed yet) with any coordinate
+   *  that is not finite.
+   */
+  void dropNewNonFinitePoints(std::size_t firstNew);
+
+  /** Drops the points appended from `firstAppended` on (not indexed yet) whose
+   *  flag, starting with that of `firstAppended`, is not zero.
+   */
+  void dropAppendedPoints(std::size_t firstAppended, const std::vector<uint8_t>& isDropped);
 };
 
 }  // namespace mola
