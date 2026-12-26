@@ -777,6 +777,7 @@ Guard with `#if defined(...)`, never with a version check.
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_TRANSFORM_FRAME` | `interfaces/NavStateFilter.h` | `transform_frame()` |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_FUSE_POSE_DEFERRED` | `interfaces/NavStateFilter.h` | `fuse_pose_deferred()`: a pose whose covariance is a future |
 | `MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION` | `interfaces/NavStateFilter.h` | `reset_motion()`: a reset that keeps the reference frames (default: `reset()`, enough for an estimator whose `reset()` never redefines them) |
+| `MOLA_KERNEL_NAVSTATE_FILTER_HAS_ESTIMATED_TWIST` | `interfaces/NavStateFilter.h` | `estimated_twist()`: the velocity alone (default: that of `estimated_navstate()`), so estimators can skip the covariances |
 | `MOLA_KERNEL_HAS_BUSY_STATUS_PROVIDER` | `interfaces/BusyStatusProvider.h` | `BusyStatusProvider` and `utils/OfflineReplay.h` |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_SNAPSHOT` | `interfaces/SharedKeyframeMap.h` | `keyframe_map_snapshot()`: read access to the keyframes of a central map and their current poses (optional: default returns nothing) |
 | `MOLA_KERNEL_SHARED_KEYFRAME_MAP_HAS_METADATA` | `interfaces/SharedKeyframeMap.h` | `set_keyframe_metadata()`: per-keyframe metadata entries the central map saves with its keyframes (optional: default returns false) |

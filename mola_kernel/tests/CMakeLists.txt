@@ -69,3 +69,10 @@ mola_add_test(
   LINK_LIBRARIES
     mola::mola_kernel
 )
+
+mola_add_test(
+  TARGET  test-navstate-filter-defaults
+  SOURCES test_navstate_filter_defaults.cpp
+  LINK_LIBRARIES
+    mola::mola_kernel
+)

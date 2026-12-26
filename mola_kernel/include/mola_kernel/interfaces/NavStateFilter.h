@@ -210,6 +210,26 @@ class NavStateFilter : public mola::ExecutableBase, public RawDataConsumer
    */
   virtual void reset_motion() { reset(); }
 
+  /** (Optional virtual method) The twist alone of estimated_navstate(), in the
+   *  same frame (that of the vehicle), for callers that do not need the pose nor
+   *  any uncertainty.
+   *
+   *  The default calls estimated_navstate(). Estimators where covariances take a
+   *  relevant part of that call should override it to skip them. They may then
+   *  return a twist even if the pose is not available in `frame_id`, or if its
+   *  covariance cannot be computed yet.
+   */
+  virtual std::optional<mrpt::math::TTwist3D> estimated_twist(
+      const mrpt::Clock::time_point& timestamp, const std::string& frame_id)
+  {
+    const auto state = estimated_navstate(timestamp, frame_id);
+    if (!state)
+    {
+      return std::nullopt;
+    }
+    return state->twist;
+  }
+
  private:
   /// A list of one or multiple MOLA **module names** to which to subscribe
   std::set<std::string> navstate_source_names_;
@@ -230,5 +250,9 @@ class NavStateFilter : public mola::ExecutableBase, public RawDataConsumer
 /// Can be used to detect the existence of the reset_motion() method, a reset
 /// that keeps the reference frames (see its docs).
 #define MOLA_KERNEL_NAVSTATE_FILTER_HAS_RESET_MOTION
+
+/// Can be used to detect the existence of the estimated_twist() method: the
+/// velocity alone, without computing covariances.
+#define MOLA_KERNEL_NAVSTATE_FILTER_HAS_ESTIMATED_TWIST
 
 }  // namespace mola
