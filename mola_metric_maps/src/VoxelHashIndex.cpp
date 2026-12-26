@@ -25,7 +25,8 @@
  * - the expansion stops as soon as no unvisited voxel can hold a closer point;
  * - a query far from the map, or with a radius covering a large part of it,
  *   would examine many empty cells before reaching the points: once the cells
- *   examined outnumber the occupied voxels, the query scans those instead.
+ *   examined outnumber the occupied voxels, the query scans those instead,
+ *   unless its radius does not even reach the bounding box of the map.
  *
  * Insertion and removal are O(1) per point and there are no rebuilds, so there
  * is no latency spike to hide in a background thread, and every result is a
@@ -792,6 +793,18 @@ class VoxelHashIndex : public IncrementalKDTree
         }
         restart();
       }
+    }
+
+    // A search radius may be too short to reach even the box of all the points:
+    double toBox2 = 0;
+    for (int a = 0; a < 3; a++)
+    {
+      const double d = std::max({0.0, bbMin_[a] - qd[a], qd[a] - bbMax_[a]});
+      toBox2 += d * d;
+    }
+    if (!reachable(toBox2, bound2))
+    {
+      return;
     }
     for (const Voxel& v : voxels_)
     {
