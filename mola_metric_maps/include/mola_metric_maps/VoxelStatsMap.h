@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -440,6 +441,22 @@ class VoxelStatsMap : public mrpt::maps::CMetricMap,
   blocks_map_t blocks_;
 
   uint32_t scans_inserted_ = 0;
+
+  /// Working memory of insertPointsAsScan(), kept from one scan to the next.
+  class ScanGroups;
+
+  /// Working memory is not part of the contents of a map, so it is not copied nor
+  /// moved with them: each map creates its own when it needs it.
+  struct ScanGroupsPtr
+  {
+    ScanGroupsPtr() = default;
+    ScanGroupsPtr(const ScanGroupsPtr&) {}
+    ScanGroupsPtr& operator=(const ScanGroupsPtr&) { return *this; }
+    ~ScanGroupsPtr() = default;
+
+    std::shared_ptr<ScanGroups> ptr;
+  };
+  ScanGroupsPtr scanGroups_;
 
   mutable mrpt::maps::CSimplePointsMap::Ptr cachedPoints_;
   /// The activity thresholds cachedPoints_ was built with.
