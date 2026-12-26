@@ -81,8 +81,9 @@ mola::internal::scan_groups_t selectScanGroups()
   return &mola::internal::scanGroups_generic;
 }
 
-/// log2 of the voxels per side of a Block
-constexpr int BLOCK_BITS = 2;
+/// Voxels per side of a Block, and their log2.
+constexpr int     BLOCK_BITS = 2;
+constexpr int64_t BLOCK_SIDE = int64_t(1) << BLOCK_BITS;
 
 /// Which voxels of a cubic block are occupied, and their position in the list
 /// of voxels.
@@ -90,6 +91,8 @@ struct Block
 {
   uint64_t                 occupied = 0;
   std::array<uint32_t, 64> voxel    = {};
+
+  [[nodiscard]] bool isOccupied(unsigned bit) const { return ((occupied >> bit) & 1U) != 0; }
 };
 
 /// Stands for a block that was not looked up yet.
@@ -118,11 +121,16 @@ class VoxelHashIndex : public IncrementalKDTree
     count_ = count;
   }
 
-  void reserve(std::size_t n) override { key2voxel_.reserve(n / 8); }
+  /// Costs only address space until it is used: these vectors are not touched
+  /// past their size. That would not be so for the hash table, which is small.
+  void reserve(std::size_t n) override
+  {
+    voxels_.reserve(n / 8);
+    blocks_.reserve(n / 64);
+  }
 
   void clear() override
   {
-    key2voxel_.clear();
     voxels_.clear();
     freeVoxels_.clear();
     key2block_.clear();
@@ -162,13 +170,18 @@ class VoxelHashIndex : public IncrementalKDTree
     {
       return;  // never indexed
     }
-    const auto it = key2voxel_.find(keyOf(c));
-    if (it == key2voxel_.end())
+    const auto it = key2block_.find(blockOf(keyOf(c)));
+    if (it == key2block_.end())
     {
       return;
     }
-    const uint32_t vi  = it->second;
-    PointList&     pts = voxels_[vi].pts;
+    Block&         b   = blocks_[it->second];
+    const unsigned bit = bitOf(c[0], c[1], c[2]);
+    if (!b.isOccupied(bit))
+    {
+      return;
+    }
+    PointList& pts = voxels_[b.voxel[bit]].pts;
     for (std::size_t k = 0; k < pts.size(); k++)
     {
       if (pts.slot(k) != index)
@@ -181,7 +194,11 @@ class VoxelHashIndex : public IncrementalKDTree
       live_--;
       if (pts.empty())
       {
-        dropVoxel(it->first, vi);
+        dropVoxel(b, bit);
+      }
+      if (b.occupied == 0)
+      {
+        dropBlock(it);
       }
       markContentChanged();
       return;
@@ -190,54 +207,30 @@ class VoxelHashIndex : public IncrementalKDTree
 
   void keepOnlyPointsInsideBox(const float minCorner[3], const float maxCorner[3]) override
   {
-    std::vector<voxel_key_t> emptied;
-    for (const auto& [key, vi] : key2voxel_)
+    for (auto it = key2block_.begin(); it != key2block_.end();)
     {
-      PointList&    pts  = voxels_[vi].pts;
-      const int64_t c[3] = {key.cx, key.cy, key.cz};
-
-      // Any point of the voxel lies within its box widened by the slack:
-      bool allIn  = true;
-      bool allOut = false;
-      for (int a = 0; a < 3; a++)
+      const int64_t firstVoxel[3] = {
+          it->first.cx * BLOCK_SIDE, it->first.cy * BLOCK_SIDE, it->first.cz * BLOCK_SIDE};
+      if (containmentIn(minCorner, maxCorner, firstVoxel, BLOCK_SIDE).allIn)
       {
-        const double lo = static_cast<double>(c[a]) * size_ - slack_;
-        const double hi = static_cast<double>(c[a] + 1) * size_ + slack_;
-        allIn           = allIn && lo >= minCorner[a] && hi <= maxCorner[a];
-        allOut          = allOut || hi < minCorner[a] || lo > maxCorner[a];
-      }
-      if (allIn)
-      {
+        ++it;
         continue;
       }
-
-      // Same rule as the k-d tree: keep minCorner <= p <= maxCorner.
-      std::size_t kept = 0;
-      for (std::size_t k = 0; k < pts.size(); k++)
+      Block& b = blocks_[it->second];
+      for (unsigned bit = 0; bit < b.voxel.size(); bit++)
       {
-        const Entry e      = pts.get(k);
-        const bool  inside = !allOut && e.x >= minCorner[0] && e.x <= maxCorner[0] &&
-                            e.y >= minCorner[1] && e.y <= maxCorner[1] && e.z >= minCorner[2] &&
-                            e.z <= maxCorner[2];
-        if (inside)
+        if (!b.isOccupied(bit))
         {
-          pts.set(kept++, e);
+          continue;
         }
-        else
+        Voxel& v = voxels_[b.voxel[bit]];
+        trimVoxel(v, minCorner, maxCorner);
+        if (v.pts.empty())
         {
-          removed_.push_back(e.slot);
-          live_--;
+          dropVoxel(b, bit);
         }
       }
-      pts.truncate(kept);
-      if (kept == 0)
-      {
-        emptied.push_back(key);
-      }
-    }
-    for (const auto& key : emptied)
-    {
-      dropVoxel(key, key2voxel_.at(key));
+      it = b.occupied == 0 ? dropBlock(it) : std::next(it);
     }
 
     // Still a superset of the live points, as the interface asks:
@@ -448,18 +441,19 @@ class VoxelHashIndex : public IncrementalKDTree
   const float* zs_    = nullptr;
   std::size_t  count_ = 0;
 
-  tsl::robin_map<voxel_key_t, uint32_t, mola::index3d_hash<int32_t>> key2voxel_;
-  std::vector<Voxel>                                                 voxels_;
-  std::vector<uint32_t>                                              freeVoxels_;
-  std::vector<uint32_t>                                              removed_;
-  std::size_t                                                        live_ = 0;
+  std::vector<Voxel>    voxels_;
+  std::vector<uint32_t> freeVoxels_;
+  std::vector<uint32_t> removed_;
+  std::size_t           live_ = 0;
 
-  // The blocks with occupied voxels. The voxels around a query lie in a few
-  // blocks, most of them empty in a sparse map, so they are told with a few
-  // look-ups instead of one for each voxel.
-  tsl::robin_map<voxel_key_t, uint32_t, mola::index3d_hash<int32_t>> key2block_;
-  std::vector<Block>                                                 blocks_;
-  std::vector<uint32_t>                                              freeBlocks_;
+  // The blocks with occupied voxels. Voxels are found through their blocks: those
+  // around a query lie in a few of them, most of them empty in a sparse map, so
+  // they are told with a few look-ups instead of one for each voxel.
+  using blocks_table_t = tsl::robin_map<voxel_key_t, uint32_t, mola::index3d_hash<int32_t>>;
+
+  blocks_table_t        key2block_;
+  std::vector<Block>    blocks_;
+  std::vector<uint32_t> freeBlocks_;
 
   static voxel_key_t blockOf(const voxel_key_t& k)
   {
@@ -475,38 +469,94 @@ class VoxelHashIndex : public IncrementalKDTree
         ((cx & MASK) << (2 * BLOCK_BITS)) | ((cy & MASK) << BLOCK_BITS) | (cz & MASK));
   }
 
-  void addToBlock(const voxel_key_t& key, uint32_t vi)
+  /// The block of a voxel, created if needed.
+  Block& blockFor(const voxel_key_t& key)
   {
-    const auto [it, isNew] = key2block_.try_emplace(blockOf(key), 0U);
-    if (isNew)
+    const voxel_key_t blockKey = blockOf(key);
+    if (const auto it = key2block_.find(blockKey); it != key2block_.end())
     {
-      if (!freeBlocks_.empty())
+      return blocks_[it->second];
+    }
+    // In this order, running out of memory never leaves a key without its block:
+    if (freeBlocks_.empty())
+    {
+      blocks_.emplace_back();
+      freeBlocks_.push_back(static_cast<uint32_t>(blocks_.size() - 1));
+    }
+    const uint32_t bi = freeBlocks_.back();
+    key2block_.emplace(blockKey, bi);
+    freeBlocks_.pop_back();
+    return blocks_[bi];
+  }
+
+  /// Unlinks an emptied voxel; its storage, and the capacity of its point
+  /// vector, are reused by the next new voxel.
+  void dropVoxel(Block& b, unsigned bit)
+  {
+    b.occupied &= ~(uint64_t(1) << bit);
+    voxels_[b.voxel[bit]].pts.truncate(0);
+    freeVoxels_.push_back(b.voxel[bit]);
+  }
+
+  /// Unlinks a block without voxels. Returns the next one.
+  blocks_table_t::iterator dropBlock(blocks_table_t::iterator it)
+  {
+    freeBlocks_.push_back(it->second);
+    return key2block_.erase(it);
+  }
+
+  /// What the voxels alone tell about their points and a box: all of them are
+  /// inside, all are outside, or each one must be checked.
+  struct Containment
+  {
+    bool allIn  = true;
+    bool allOut = false;
+  };
+  /// For the cube of `n` voxels per side whose first one is `c`.
+  Containment containmentIn(
+      const float minCorner[3], const float maxCorner[3], const int64_t c[3], int64_t n) const
+  {
+    Containment ret;
+    for (int a = 0; a < 3; a++)
+    {
+      // Any point of a voxel lies within its box widened by the slack:
+      const double lo = static_cast<double>(c[a]) * size_ - slack_;
+      const double hi = static_cast<double>(c[a] + n) * size_ + slack_;
+      ret.allIn       = ret.allIn && lo >= minCorner[a] && hi <= maxCorner[a];
+      ret.allOut      = ret.allOut || hi < minCorner[a] || lo > maxCorner[a];
+    }
+    return ret;
+  }
+
+  /// Drops the points of a voxel out of a box.
+  void trimVoxel(Voxel& v, const float minCorner[3], const float maxCorner[3])
+  {
+    const int64_t c[3]  = {v.key.cx, v.key.cy, v.key.cz};
+    const auto    where = containmentIn(minCorner, maxCorner, c, 1);
+    if (where.allIn)
+    {
+      return;
+    }
+
+    // Same rule as the k-d tree: keep minCorner <= p <= maxCorner.
+    std::size_t kept = 0;
+    for (std::size_t k = 0; k < v.pts.size(); k++)
+    {
+      const Entry e      = v.pts.get(k);
+      const bool  inside = !where.allOut && e.x >= minCorner[0] && e.x <= maxCorner[0] &&
+                          e.y >= minCorner[1] && e.y <= maxCorner[1] && e.z >= minCorner[2] &&
+                          e.z <= maxCorner[2];
+      if (inside)
       {
-        it.value() = freeBlocks_.back();
-        freeBlocks_.pop_back();
+        v.pts.set(kept++, e);
       }
       else
       {
-        it.value() = static_cast<uint32_t>(blocks_.size());
-        blocks_.emplace_back();
+        removed_.push_back(e.slot);
+        live_--;
       }
     }
-    Block&         b   = blocks_[it->second];
-    const unsigned bit = bitOf(key.cx, key.cy, key.cz);
-    b.occupied |= uint64_t(1) << bit;
-    b.voxel[bit] = vi;
-  }
-
-  void removeFromBlock(const voxel_key_t& key)
-  {
-    const auto it = key2block_.find(blockOf(key));
-    Block&     b  = blocks_[it->second];
-    b.occupied &= ~(uint64_t(1) << bitOf(key.cx, key.cy, key.cz));
-    if (b.occupied == 0)
-    {
-      freeBlocks_.push_back(it->second);
-      key2block_.erase(it);
-    }
+    v.pts.truncate(kept);
   }
 
   /** The voxels near a query, given by their offset to the one that contains it:
@@ -569,13 +619,13 @@ class VoxelHashIndex : public IncrementalKDTree
         return nullptr;
       }
       const unsigned bit = bitOf(x, y, z);
-      return ((b->occupied >> bit) & 1U) != 0 ? &index_.voxels_[b->voxel[bit]] : nullptr;
+      return b->isOccupied(bit) ? &index_.voxels_[b->voxel[bit]] : nullptr;
     }
 
    private:
     /// Blocks per side holding all the voxels within reach.
     static constexpr int64_t SIDE = 3;
-    static_assert(SIDE << BLOCK_BITS >= 2 * REACH + (1 << BLOCK_BITS));
+    static_assert(SIDE * BLOCK_SIDE >= 2 * REACH + BLOCK_SIDE);
 
     const VoxelHashIndex& index_;
 
@@ -651,8 +701,14 @@ class VoxelHashIndex : public IncrementalKDTree
         return nullptr;
       }
     }
-    const auto it = key2voxel_.find(keyOf(c));
-    return it == key2voxel_.end() ? nullptr : &voxels_[it->second];
+    const auto it = key2block_.find(blockOf(keyOf(c)));
+    if (it == key2block_.end())
+    {
+      return nullptr;
+    }
+    const Block&   b   = blocks_[it->second];
+    const unsigned bit = bitOf(c[0], c[1], c[2]);
+    return b.isOccupied(bit) ? &voxels_[b.voxel[bit]] : nullptr;
   }
 
   /// Lower bound of the squared distance from `q` to any point stored in voxel
@@ -696,28 +752,24 @@ class VoxelHashIndex : public IncrementalKDTree
     }
 
     const voxel_key_t key = keyOf(c);
-    uint32_t          vi  = 0;
-    if (const auto it = key2voxel_.find(key); it != key2voxel_.end())
-    {
-      vi = it->second;
-    }
-    else
+    Block&            b   = blockFor(key);
+    const unsigned    bit = bitOf(key.cx, key.cy, key.cz);
+    if (!b.isOccupied(bit))
     {
       if (!freeVoxels_.empty())
       {
-        vi = freeVoxels_.back();
+        b.voxel[bit] = freeVoxels_.back();
         freeVoxels_.pop_back();
       }
       else
       {
-        vi = static_cast<uint32_t>(voxels_.size());
+        b.voxel[bit] = static_cast<uint32_t>(voxels_.size());
         voxels_.emplace_back();
       }
-      voxels_[vi].key = key;
-      key2voxel_.emplace(key, vi);
-      addToBlock(key, vi);
+      voxels_[b.voxel[bit]].key = key;
+      b.occupied |= uint64_t(1) << bit;
     }
-    voxels_[vi].pts.push_back({p[0], p[1], p[2], i});
+    voxels_[b.voxel[bit]].pts.push_back({p[0], p[1], p[2], i});
     live_++;
 
     if (!hasPoints_)
@@ -741,19 +793,9 @@ class VoxelHashIndex : public IncrementalKDTree
     }
   }
 
-  /// Unlinks an emptied voxel; its storage, and the capacity of its point
-  /// vector, are reused by the next new voxel.
-  void dropVoxel(const voxel_key_t& key, uint32_t vi)
-  {
-    removeFromBlock(key);
-    key2voxel_.erase(key);
-    voxels_[vi].pts.truncate(0);
-    freeVoxels_.push_back(vi);
-  }
-
   /// Cells a ring search may examine before a scan of the occupied voxels is
   /// cheaper.
-  std::size_t cellBudget() const { return 64 + 4 * key2voxel_.size(); }
+  std::size_t cellBudget() const { return 64 + 4 * (voxels_.size() - freeVoxels_.size()); }
 
   /** Runs `visit` on every occupied voxel that may hold a point within
    *  `bound2` of the query (a bound `visit` may shrink as it goes), stopping
