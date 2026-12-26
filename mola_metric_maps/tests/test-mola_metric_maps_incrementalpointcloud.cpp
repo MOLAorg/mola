@@ -220,6 +220,40 @@ void test_queries_against_brute_force(mola::PointIndexType type, bool async)
 }
 
 // -------------------------------------------------------------------------
+// A trim that cuts voxels with many points leaves them partly empty: the points
+// removed must not be found any more, nor those of a slot used again.
+void test_partly_emptied_voxels(mola::PointIndexType type, bool async)
+{
+  std::cout << "[partly emptied voxels] " << indexName(type, async) << "\n";
+
+  mola::IncrementalPointCloud map;
+  useIndex(map, type, async);
+
+  // About 80 points per cubic meter:
+  insertPoints(map, *randomCloud(10000, {0, 0, 0}, 2.5));
+
+  for (const double halfSide : {1.7, 1.3, 0.6})
+  {
+    map.keepOnlyPointsNear({0.1f, 0.2f, -0.1f}, halfSide);
+    for (int pass = 0; pass < 2; pass++)
+    {
+      const auto ref = bruteForceReference(map);
+      ASSERT_EQUAL_(map.livePointCount(), ref->size());
+      for (size_t trial = 0; trial < 200; trial++)
+      {
+        const mrpt::math::TPoint3Df q = {
+            static_cast<float>(rng.drawUniform(-2.5, 2.5)),
+            static_cast<float>(rng.drawUniform(-2.5, 2.5)),
+            static_cast<float>(rng.drawUniform(-2.5, 2.5))};
+        checkQueryAgainstReference(map, *ref, q, 0.25f, 12);
+      }
+      // Again, once some of the free slots are in use:
+      insertPoints(map, *randomCloud(300, {0, 0, 0}, 2.0));
+    }
+  }
+}
+
+// -------------------------------------------------------------------------
 void test_bounded_memory_under_churn()
 {
   mola::IncrementalPointCloud map;
@@ -1626,6 +1660,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_queries_against_brute_force(mola::PointIndexType::VoxelHash, false);
     test_queries_against_brute_force(mola::PointIndexType::KDTree, false /*sync index*/);
     test_queries_against_brute_force(mola::PointIndexType::KDTree, true /*background rebuilds*/);
+    test_partly_emptied_voxels(mola::PointIndexType::VoxelHash, false);
+    test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
     test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
     test_index_edge_cases(mola::PointIndexType::KDTree, false);
     test_voxel_index_unindexable_points();
