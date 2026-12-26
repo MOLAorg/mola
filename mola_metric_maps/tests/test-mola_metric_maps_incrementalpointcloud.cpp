@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -1622,6 +1623,58 @@ void test_legacy_view_fields_dropped_on_load()
 }
 
 // -------------------------------------------------------------------------
+// Radius searches from outside of the map: right with a radius that is just
+// short of the closest point, or just enough, and without going through the
+// whole map if there is nothing within reach.
+void test_radius_search_far_from_map(mola::PointIndexType type)
+{
+  std::cout << "[radius search far from the map] " << indexName(type, false) << "\n";
+
+  mola::IncrementalPointCloud map;
+  useIndex(map, type);
+  insertPoints(map, *randomCloud(100000, {0, 0, 0}, 100.0));
+
+  const auto ref = bruteForceReference(map);
+  for (int i = 0; i < 50; i++)
+  {
+    mrpt::math::TPoint3Df q = {
+        static_cast<float>(rng.drawUniform(-150.0, 150.0)),
+        static_cast<float>(rng.drawUniform(-150.0, 150.0)),
+        static_cast<float>(rng.drawUniform(-150.0, 150.0))};
+    q[i % 3] = (i % 2 == 0 ? 1.0f : -1.0f) * static_cast<float>(rng.drawUniform(100.0, 1000.0));
+
+    mrpt::math::TPoint3Df closest;
+    float                 sqrDist = 0;
+    uint64_t              id      = 0;
+    ASSERT_(ref->nn_single_search(q, closest, sqrDist, id));
+    for (const float factor : {0.5f, 0.999f, 1.001f, 1.1f})
+    {
+      checkQueryAgainstReference(map, *ref, q, factor * sqrDist);
+    }
+  }
+
+  const auto timeOfSearches = [&map](const mrpt::math::TPoint3Df& center)
+  {
+    std::vector<mrpt::math::TPoint3Df> pts;
+    std::vector<float>                 dists;
+    std::vector<uint64_t>              ids;
+    const auto                         t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 1000; i++)
+    {
+      const auto q = center + mrpt::math::TPoint3Df(0.01f * static_cast<float>(i), 0, 0);
+      map.nn_radius_search(q, 1.0f, pts, dists, ids, 0 /*maxPoints*/);
+    }
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  };
+  const double timeInside = timeOfSearches({0, 0, 0});
+  const double timeFar    = timeOfSearches({5000.0f, 0, 0});
+  std::cout << "  1000 searches: " << 1e3 * timeInside << " ms inside of the map, " << 1e3 * timeFar
+            << " ms far from it\n";
+  // With a wide margin, for busy computers:
+  ASSERT_LT_(timeFar, 0.02 + 10 * timeInside);
+}
+
+// -------------------------------------------------------------------------
 // Cases a voxel grid could get wrong, checked on every index: points exactly
 // on voxel boundaries and on both sides of the axis planes, queries far from
 // the map (whose nearest neighbor lies many voxels away), isolated points, and
@@ -1926,6 +1979,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_queries_against_brute_force(mola::PointIndexType::KDTree, true /*background rebuilds*/);
     test_partly_emptied_voxels(mola::PointIndexType::VoxelHash, false);
     test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
+    test_radius_search_far_from_map(mola::PointIndexType::VoxelHash);
+    test_radius_search_far_from_map(mola::PointIndexType::KDTree);
     test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
     test_index_edge_cases(mola::PointIndexType::KDTree, false);
     test_neighbor_right_outside_of_query_voxel(mola::PointIndexType::VoxelHash);
