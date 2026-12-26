@@ -1752,9 +1752,11 @@ void test_invalid_points_do_not_change_observation()
     {
       mrpt::math::TPoint3Df p;
       cloud->getPointFast(i, p.x, p.y, p.z);
-      ASSERT_EQUAL_(std::isfinite(p.x), std::isfinite(cloudPts[i][0]));
-      ASSERT_EQUAL_(std::isfinite(p.y), std::isfinite(cloudPts[i][1]));
-      ASSERT_EQUAL_(std::isfinite(p.z), std::isfinite(cloudPts[i][2]));
+      for (int c = 0; c < 3; c++)
+      {
+        const float expected = cloudPts[i][c];
+        ASSERT_(std::isnan(expected) ? std::isnan(p[c]) : p[c] == expected);
+      }
     }
   }
 }
