@@ -22,6 +22,7 @@
 #include <mrpt/io/CFileInputStream.h>
 #include <mrpt/io/CFileOutputStream.h>
 #include <mrpt/io/CMemoryStream.h>
+#include <mrpt/maps/CGenericPointsMap.h>
 #include <mrpt/maps/CSimplePointsMap.h>
 #include <mrpt/obs/CObservationPointCloud.h>
 #include <mrpt/poses/CPose2D.h>
@@ -1177,6 +1178,64 @@ void test_view_fields_in_recycled_slots()
   }
 }
 
+/// Points along the X axis, from x=firstId on, with their x in a field of each type
+mrpt::obs::CObservationPointCloud observationWithAllFieldTypes(uint32_t firstId, uint32_t count)
+{
+  auto pts = mrpt::maps::CGenericPointsMap::Create();
+  pts->registerField_float("f");
+  pts->registerField_double("d");
+  pts->registerField_uint16("u16");
+  pts->registerField_uint8("u8");
+  pts->registerField_uint32("u32");
+  for (uint32_t id = firstId; id < firstId + count; id++)
+  {
+    pts->insertPointFast(static_cast<float>(id), 0, 0);
+    pts->insertPointField_float("f", static_cast<float>(id));
+    pts->insertPointField_double("d", static_cast<double>(id));
+    pts->insertPointField_uint16("u16", static_cast<uint16_t>(id));
+    pts->insertPointField_uint8("u8", static_cast<uint8_t>(id));
+    pts->insertPointField_uint32("u32", id);
+  }
+  mrpt::obs::CObservationPointCloud obs;
+  obs.pointcloud = pts;
+  return obs;
+}
+
+// The fields of all types follow their points into the slots of others, and
+// are gone after clearing the map.
+void test_fields_of_all_types_in_recycled_slots()
+{
+  const auto check = [](const mola::IncrementalPointCloud& map, std::size_t expectedCount)
+  {
+    const auto live = map.liveCompactedCopy();
+    ASSERT_EQUAL_(live->size(), expectedCount);
+    for (std::size_t i = 0; i < live->size(); i++)
+    {
+      const auto id = static_cast<uint32_t>(live->getPointsBufferRef_x()[i]);
+      ASSERT_EQUAL_(live->getPointField_float(i, "f"), static_cast<float>(id));
+      ASSERT_EQUAL_(live->getPointField_double(i, "d"), static_cast<double>(id));
+      ASSERT_EQUAL_(live->getPointField_uint16(i, "u16"), static_cast<uint16_t>(id));
+      ASSERT_EQUAL_(live->getPointField_uint8(i, "u8"), static_cast<uint8_t>(id));
+      ASSERT_EQUAL_(live->getPointField_uint32(i, "u32"), id);
+    }
+  };
+
+  mola::IncrementalPointCloud map;
+  map.insertObservation(observationWithAllFieldTypes(0, 100));
+  check(map, 100);
+
+  // Removes those from x=50 on, and then uses their slots again:
+  map.keepOnlyPointsNear({0.0f, 0.0f, 0.0f}, 49.5);
+  ASSERT_EQUAL_(map.recyclableSlotCount(), 50U);
+  map.insertObservation(observationWithAllFieldTypes(200, 80));
+  check(map, 130);
+
+  map.clear();
+  ASSERT_(!map.hasPointField("u32"));
+  map.insertObservation(observationWithAllFieldTypes(300, 20));
+  check(map, 20);
+}
+
 struct ViewFilterSetup
 {
   mola::ViewDirectionFilter mode        = mola::ViewDirectionFilter::MaxAngle;
@@ -1756,6 +1815,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_change_coordinates_reference_overloads();
     test_view_fields_in_map_frame();
     test_view_fields_in_recycled_slots();
+    test_fields_of_all_types_in_recycled_slots();
     test_view_direction_filter();
     test_view_filter_surface_side();
     test_view_filter_surface_side_gravity_aligned();
