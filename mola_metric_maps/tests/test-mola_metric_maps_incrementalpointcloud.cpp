@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 namespace
 {
@@ -524,6 +525,66 @@ void test_min_distance_between_points()
       ASSERT_NEAR_(nn.x, 0.f, 1e-6f);
     }
   }
+}
+
+// -------------------------------------------------------------------------
+// The points kept, and their order, are those of a plain double loop: each new
+// point is only compared with those of the previous insertions.
+void test_min_distance_against_reference(mola::PointIndexType type)
+{
+  constexpr double MIN_DIST = 0.3;
+  const auto       maxSqr   = static_cast<float>(MIN_DIST * MIN_DIST);
+
+  mola::IncrementalPointCloud map;
+  map.creationOptions.min_distance_between_points = MIN_DIST;
+  useIndex(map, type);
+
+  std::vector<mrpt::math::TPoint3Df> expected;
+  std::size_t                        dropped = 0;
+
+  for (int scan = 0; scan < 5; scan++)
+  {
+    mrpt::obs::CObservationPointCloud obs;
+    obs.pointcloud = randomCloud(3000, {0.5f * static_cast<float>(scan), 0.f, 0.f}, 4.0);
+    map.insertObservation(obs);
+
+    const std::size_t previous = expected.size();
+    for (std::size_t i = 0; i < obs.pointcloud->size(); i++)
+    {
+      mrpt::math::TPoint3Df p;
+      obs.pointcloud->getPointFast(i, p.x, p.y, p.z);
+
+      const bool isNear = std::any_of(
+          expected.begin(), expected.begin() + static_cast<std::ptrdiff_t>(previous),
+          [&](const mrpt::math::TPoint3Df& e) {
+            return mrpt::square(e.x - p.x) + mrpt::square(e.y - p.y) + mrpt::square(e.z - p.z) <
+                   maxSqr;
+          });
+      if (isNear)
+      {
+        dropped++;
+      }
+      else
+      {
+        expected.push_back(p);
+      }
+    }
+
+    ASSERT_EQUAL_(map.livePointCount(), expected.size());
+    ASSERT_EQUAL_(map.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); i++)
+    {
+      mrpt::math::TPoint3Df p;
+      map.getPointFast(i, p.x, p.y, p.z);
+      ASSERT_EQUAL_(p.x, expected[i].x);
+      ASSERT_EQUAL_(p.y, expected[i].y);
+      ASSERT_EQUAL_(p.z, expected[i].z);
+    }
+  }
+
+  // Both cases must have happened often:
+  ASSERT_GT_(dropped, 1000U);
+  ASSERT_GT_(expected.size(), 4000U);
 }
 
 // -------------------------------------------------------------------------
@@ -1631,6 +1692,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_cov2cov();
     test_pairing_order_is_canonical();
     test_min_distance_between_points();
+    test_min_distance_against_reference(mola::PointIndexType::VoxelHash);
+    test_min_distance_against_reference(mola::PointIndexType::KDTree);
     test_kdtree_bake_roundtrip_memory();
     test_kdtree_bake_roundtrip_file();
     test_kdtree_bake_then_clear_and_reinsert();
