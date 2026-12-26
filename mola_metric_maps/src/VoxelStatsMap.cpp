@@ -51,10 +51,15 @@ constexpr double PLANE_THICKNESS_EPSILON = 1e-4;
 /// Grain size of the parallel per-cell updates.
 constexpr size_t CELL_GRAIN_SIZE = 256;
 
+/// A scan that touches more cells than this does not leave its working memory for
+/// the next ones. So, what is kept takes about 10 MB at most.
+constexpr size_t MAX_KEPT_GROUPS = 65536;
+
 /// The points one scan puts in one cell, relative to the cell center.
 struct ScanGroup
 {
   VoxelStatsMap::global_index3d_t idx;
+  VoxelStatsMap::Cell*            cell = nullptr;
 
   uint32_t n        = 0;
   double   sum[3]   = {0, 0, 0};
@@ -685,6 +690,66 @@ void VoxelStatsMap::rebuildBlocks()
   blocks_.swap(blocks);
 }
 
+/// The points of one scan, grouped by cell.
+class VoxelStatsMap::ScanGroups
+{
+ public:
+  /// Drops the groups, but not their memory.
+  void clear()
+  {
+    groups_.clear();
+    std::fill(slots_.begin(), slots_.end(), 0U);
+  }
+
+  /// The groups, in order of first appearance.
+  [[nodiscard]] std::vector<ScanGroup>& all() { return groups_; }
+
+  /// The group of a cell, added if it is new.
+  ScanGroup& of(const global_index3d_t& idx)
+  {
+    if (2 * groups_.size() >= slots_.size())
+    {
+      growTable();
+    }
+    uint32_t& slot = slotOf(idx);
+    if (slot == 0)
+    {
+      groups_.emplace_back().idx = idx;
+      slot                       = static_cast<uint32_t>(groups_.size());
+    }
+    return groups_[slot - 1];
+  }
+
+ private:
+  std::vector<ScanGroup> groups_;
+
+  /// Hash table with linear probing: the position in `groups_` plus one, or zero
+  /// if free. The indices are only in the groups, which are read anyway, so the
+  /// table is small enough to stay in the cache. Its size is a power of two.
+  std::vector<uint32_t> slots_;
+
+  uint32_t& slotOf(const global_index3d_t& idx)
+  {
+    const std::size_t mask = slots_.size() - 1;
+    std::size_t       i    = index3d_hash<int32_t>()(idx) & mask;
+    while (slots_[i] != 0 && !(groups_[slots_[i] - 1].idx == idx))
+    {
+      i = (i + 1) & mask;
+    }
+    return slots_[i];
+  }
+
+  void growTable()
+  {
+    constexpr std::size_t MIN_SIZE = 1024;
+    slots_.assign(std::max(MIN_SIZE, 2 * slots_.size()), 0U);
+    for (std::size_t k = 0; k < groups_.size(); k++)
+    {
+      slotOf(groups_[k].idx) = static_cast<uint32_t>(k + 1);
+    }
+  }
+};
+
 void VoxelStatsMap::insertPointsAsScan(
     const mrpt::poses::CPose3D& cloudPose, const float* xs, const float* ys, const float* zs,
     size_t n, const mrpt::math::TPoint3D& robotPosition, const uint16_t* rings)
@@ -702,9 +767,12 @@ void VoxelStatsMap::insertPointsAsScan(
   }
 
   // 1/3: group the scan points by cell, in order of first appearance.
-  std::vector<ScanGroup>                                            groups;
-  tsl::robin_map<global_index3d_t, uint32_t, index3d_hash<int32_t>> groupOf;
-  groupOf.reserve(n / 4 + 16);
+  if (!scanGroups_.ptr)
+  {
+    scanGroups_.ptr = std::make_shared<ScanGroups>();
+  }
+  auto& scanGroups = *scanGroups_.ptr;
+  scanGroups.clear();
 
   for (size_t i = 0; i < n; i++)
   {
@@ -718,12 +786,7 @@ void VoxelStatsMap::insertPointsAsScan(
     }
     const auto idx = coordToGlobalIdx(gx, gy, gz);
 
-    auto [it, isNew] = groupOf.try_emplace(idx, static_cast<uint32_t>(groups.size()));
-    if (isNew)
-    {
-      groups.emplace_back().idx = idx;
-    }
-    auto&      g = groups[it->second];
+    auto&      g = scanGroups.of(idx);
     const auto c = globalIdxToCenter(idx);
     g.add(gx - c.x, gy - c.y, gz - c.z);
     if (rings)
@@ -736,8 +799,10 @@ void VoxelStatsMap::insertPointsAsScan(
     }
   }
 
-  // 2/3: create the new cells. Nothing is inserted after this, so the cell
-  // pointers stay valid during the parallel updates below.
+  auto& groups = scanGroups.all();
+
+  // 2/3: find the cells, and create the new ones. The pointers stay valid, since
+  // cells do not move when others are inserted.
   const bool prunes =
       insertionOptions.remove_cells_farther_than > 0 || insertionOptions.max_cells > 0;
   const bool blocksInUse = prunes && (!blocks_.empty() || cells_.empty());
@@ -746,9 +811,11 @@ void VoxelStatsMap::insertPointsAsScan(
   blocks_map_t blocks;
   blocks.swap(blocks_);
   size_t nNew = 0;
-  for (const auto& g : groups)
+  for (auto& g : groups)
   {
-    if (!cells_.try_emplace(g.idx).second)
+    const auto [it, isNew] = cells_.try_emplace(g.idx);
+    g.cell                 = &it.value();
+    if (!isNew)
     {
       continue;
     }
@@ -762,11 +829,6 @@ void VoxelStatsMap::insertPointsAsScan(
   {
     blocks_.swap(blocks);
   }
-  std::vector<Cell*> cellPtrs(groups.size());
-  for (size_t k = 0; k < groups.size(); k++)
-  {
-    cellPtrs[k] = &cells_.find(groups[k].idx).value();
-  }
 
   // 3/3: statistics and models, one cell per task:
   const bool   equalWeight = insertionOptions.equal_weight_per_scan;
@@ -774,7 +836,7 @@ void VoxelStatsMap::insertPointsAsScan(
 
   const auto lambdaUpdate = [&](size_t k)
   {
-    Cell& c = *cellPtrs[k];
+    Cell& c = *groups[k].cell;
     mergeGroup(c, groups[k], equalWeight, maxScans);
     updateModel(groups[k].idx, c);
   };
@@ -797,6 +859,12 @@ void VoxelStatsMap::insertPointsAsScan(
 #endif
 
   scans_inserted_ = saturatingAdd(scans_inserted_, 1);
+
+  const size_t nGroups = groups.size();
+  if (nGroups > MAX_KEPT_GROUPS)
+  {
+    scanGroups_.ptr.reset();  // and `groups` with it
+  }
 
   if (auto* dbg = insertionStream(); dbg)
   {
@@ -831,7 +899,7 @@ void VoxelStatsMap::insertPointsAsScan(
     // One row per insertion, kept whole if several maps write at once:
     std::ostringstream row;
     row << insertionCallCounter++ << '\t' << scans_inserted_ << '\t' << robotPosition.x << '\t'
-        << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << groups.size() << '\t'
+        << robotPosition.y << '\t' << robotPosition.z << '\t' << n << '\t' << nGroups << '\t'
         << nNew << '\t' << cells_.size() << '\t' << nActive << '\t' << nPlane << '\t'
         << (nActive - nPlane) << '\t' << nNear << '\t' << nNearPl << '\t' << nLowDrop << '\n';
     const std::lock_guard<std::mutex> lck(insertionStreamMtx);

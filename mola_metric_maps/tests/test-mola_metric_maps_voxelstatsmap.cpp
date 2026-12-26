@@ -36,7 +36,9 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace
@@ -1199,6 +1201,117 @@ void test_ring_count()
   std::cout << "test_ring_count: OK\n";
 }
 #endif
+// Every field of every cell is the same in both maps, visited in the same order.
+void checkSameCells(const mola::VoxelStatsMap& a, const mola::VoxelStatsMap& b)
+{
+  ASSERT_EQUAL_(a.size(), b.size());
+  ASSERT_EQUAL_(a.scansInserted(), b.scansInserted());
+  auto itB = b.cells().begin();
+  for (const auto& [idx, ca] : a.cells())
+  {
+    const auto [idxB, cb] = *itB;
+    ++itB;
+    ASSERT_(idx == idxB);
+    for (int i = 0; i < 3; i++)
+    {
+      ASSERT_EQUAL_(ca.mean[i], cb.mean[i]);
+      ASSERT_EQUAL_(ca.rep[i], cb.rep[i]);
+    }
+    for (int i = 0; i < 6; i++)
+    {
+      ASSERT_EQUAL_(ca.scatter[i], cb.scatter[i]);
+    }
+    ASSERT_EQUAL_(ca.w_sum, cb.w_sum);
+    ASSERT_EQUAL_(ca.w2_sum, cb.w2_sum);
+    ASSERT_EQUAL_(ca.points, cb.points);
+    ASSERT_EQUAL_(ca.scans, cb.scans);
+    ASSERT_EQUAL_(ca.unringed, cb.unringed);
+    ASSERT_EQUAL_(ca.rings[0], cb.rings[0]);
+    ASSERT_EQUAL_(ca.rings[1], cb.rings[1]);
+    ASSERT_(ca.ref.model == cb.ref.model);
+  }
+}
+
+// Nothing of a scan may be left in the working memory for the next ones: the
+// outcome is that of a map that starts each insertion without any, as a copy does.
+void test_scans_of_different_sizes()
+{
+  std::mt19937        rng(11);
+  mola::VoxelStatsMap m(VOXEL);
+  mola::VoxelStatsMap ref(VOXEL);
+  m.insertionOptions.remove_cells_farther_than   = 30.0;
+  ref.insertionOptions.remove_cells_farther_than = 30.0;
+
+  const std::vector<size_t> sizes = {200, 30000, 0, 1, 500, 20000, 300, 40000, 10, 0, 1000};
+  for (size_t k = 0; k < 3 * sizes.size(); k++)
+  {
+    const Eigen::Vector3d center(2.0 * static_cast<double>(k), 0, 0);
+    const auto            pc = randomCloud(rng, sizes[k % sizes.size()], center, {8.0, 8.0, 1.0});
+    if (k % 4 == 0)
+    {
+      pc->insertPointFast(std::numeric_limits<float>::quiet_NaN(), 0, 0);  // not indexable
+    }
+    const mrpt::math::TPoint3D robot(center.x(), center.y(), center.z());
+
+    m.insertScan(*pc, mrpt::poses::CPose3D::Identity(), robot);
+
+    mola::VoxelStatsMap copy = ref;
+    copy.insertScan(*pc, mrpt::poses::CPose3D::Identity(), robot);
+    ref = copy;
+
+    checkSameCells(m, ref);
+  }
+  ASSERT_GT_(m.size(), 100U);
+  std::cout << "test_scans_of_different_sizes: OK\n";
+}
+
+// Copies are independent of the original map, also while scans go into both at
+// once, and a map can be used after being moved from.
+void test_copies_and_moves_in_use()
+{
+  std::mt19937        rng(12);
+  mola::VoxelStatsMap a(VOXEL);
+  for (int k = 0; k < 3; k++)
+  {
+    insert(a, *randomCloud(rng, 5000, {0, 0, 0}, {5.0, 5.0, 1.0}));
+  }
+  mola::VoxelStatsMap b = a;
+  mola::VoxelStatsMap c(VOXEL);
+  c = a;
+
+  std::vector<mrpt::maps::CSimplePointsMap::Ptr> scans;
+  for (int k = 0; k < 20; k++)
+  {
+    scans.push_back(randomCloud(rng, 5000, {0.5 * k, 0, 0}, {5.0, 5.0, 1.0}));
+  }
+  const auto insertAll = [&scans](mola::VoxelStatsMap& m)
+  {
+    for (const auto& scan : scans)
+    {
+      insert(m, *scan);
+    }
+  };
+  std::thread threadA([&] { insertAll(a); });
+  std::thread threadB([&] { insertAll(b); });
+  threadA.join();
+  threadB.join();
+  insertAll(c);
+  checkSameCells(a, b);
+  checkSameCells(a, c);
+
+  mola::VoxelStatsMap moved = std::move(a);
+  checkSameCells(moved, b);
+  a = mola::VoxelStatsMap(VOXEL);
+  insertAll(a);
+  mola::VoxelStatsMap fresh(VOXEL);
+  insertAll(fresh);
+  checkSameCells(a, fresh);
+
+  insert(moved, *scans.front());
+  insert(b, *scans.front());
+  checkSameCells(moved, b);
+  std::cout << "test_copies_and_moves_in_use: OK\n";
+}
 }  // namespace
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
@@ -1221,6 +1334,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_frame_change_out_of_range();
     test_merge_with();
     test_low_support_policy();
+    test_scans_of_different_sizes();
+    test_copies_and_moves_in_use();
 #if defined(MP2P_ICP_HAS_CELL_RINGS)
     test_ring_count();
 #endif
