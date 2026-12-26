@@ -512,10 +512,18 @@ void IncrementalPointCloud::relocatePoint(std::size_t from, std::size_t to)
   m_y[to] = m_y[from];
   m_z[to] = m_z[from];
 
-  for (auto& [name, v] : m_float_fields) v[to] = v[from];
-  for (auto& [name, v] : m_double_fields) v[to] = v[from];
-  for (auto& [name, v] : m_uint16_fields) v[to] = v[from];
-  for (auto& [name, v] : m_uint8_fields) v[to] = v[from];
+  const auto relocateFields = [from, to](auto& fields)
+  {
+    for (auto& [name, v] : fields)
+    {
+      v[to] = v[from];
+    }
+  };
+  relocateFields(m_float_fields);
+  relocateFields(m_double_fields);
+  relocateFields(m_uint16_fields);
+  relocateFields(m_uint8_fields);
+  relocateFields(m_uint32_fields);
 }
 
 void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppended)
@@ -837,6 +845,7 @@ void IncrementalPointCloud::internal_clear()
   m_double_fields.clear();
   m_uint16_fields.clear();
   m_uint8_fields.clear();
+  m_uint32_fields.clear();
 
   cachedPoints_.reset();
 
