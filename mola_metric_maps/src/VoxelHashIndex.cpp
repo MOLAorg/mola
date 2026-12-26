@@ -472,21 +472,21 @@ class VoxelHashIndex : public IncrementalKDTree
   /// The block of a voxel, created if needed.
   Block& blockFor(const voxel_key_t& key)
   {
-    const auto [it, isNew] = key2block_.try_emplace(blockOf(key), 0U);
-    if (isNew)
+    const voxel_key_t blockKey = blockOf(key);
+    if (const auto it = key2block_.find(blockKey); it != key2block_.end())
     {
-      if (!freeBlocks_.empty())
-      {
-        it.value() = freeBlocks_.back();
-        freeBlocks_.pop_back();
-      }
-      else
-      {
-        it.value() = static_cast<uint32_t>(blocks_.size());
-        blocks_.emplace_back();
-      }
+      return blocks_[it->second];
     }
-    return blocks_[it->second];
+    // In this order, running out of memory never leaves a key without its block:
+    if (freeBlocks_.empty())
+    {
+      blocks_.emplace_back();
+      freeBlocks_.push_back(static_cast<uint32_t>(blocks_.size() - 1));
+    }
+    const uint32_t bi = freeBlocks_.back();
+    key2block_.emplace(blockKey, bi);
+    freeBlocks_.pop_back();
+    return blocks_[bi];
   }
 
   /// Unlinks an emptied voxel; its storage, and the capacity of its point

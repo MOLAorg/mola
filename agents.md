@@ -459,8 +459,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   The voxel index keeps, per voxel (`index_voxel_size`, default 1 m), a
   contiguous copy of its points and their slots. Voxels are found through their
   block of 4x4x4 (`key2block_`, the only hash table), and a trim skips the blocks
-  that are whole inside of the cube. Nothing depends on the reserved size, so
-  `reserve_points` costs only address space. Queries visit Chebyshev rings
+  that are whole inside of the cube. The time of an insertion does not depend on
+  `reserve_points`, which only takes address space (room for the index is an
+  estimate from it). Queries visit Chebyshev rings
   of voxels around the query, prune each voxel by its box distance before any
   hash lookup, and stop when no unvisited voxel can be closer. Exactness
   depends on two conservative margins, don't remove them: every voxel box is

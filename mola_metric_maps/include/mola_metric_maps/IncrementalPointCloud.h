@@ -385,14 +385,14 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      */
     float alpha_deleted = 0.5f;
 
-    /** If !=0, reserve room for this many points (coordinates, fields,
-     *  covariances and index), so that nothing has to be copied to grow in the
-     *  middle of an insertion. Better too large than too small: the memory is
-     *  only taken as it is used, so until then it costs just address space,
-     *  some 80 bytes per point with the usual fields of a LiDAR, and the time
-     *  of an insertion does not depend on it. Recommended together with
-     *  `async_rebuild`, since the background worker reads the coordinate
-     *  buffers.
+    /** If !=0, reserve room for this many points (coordinates, fields and
+     *  covariances, and what the index usually needs for them), so that these
+     *  buffers are not copied to grow in the middle of an insertion. Better too
+     *  large than too small: the memory is only taken as it is used, so until
+     *  then it costs just address space, some 80 bytes per point with the usual
+     *  fields of a LiDAR, and the time of an insertion does not depend on it.
+     *  Recommended together with `async_rebuild`, since the background worker
+     *  reads the coordinate buffers.
      */
     uint64_t reserve_points = 0;
 
