@@ -104,6 +104,11 @@ class IncrementalKDTree;
  * recycled. Views of the live set only (visualization, serialization,
  * `getAsSimplePointsMap()`) are compacted on the fly.
  *
+ * Which free slot a new point takes is not specified. So, once points have been
+ * removed, the order of the points, in the map and in a file saved from it, may
+ * change from one version of this library to another, and so may the point that a
+ * search returns among several ones at exactly the same distance.
+ *
  * Reclaimed slots are blanked to NaN rather than left holding the evicted
  * point's coordinates, so that generic code walking the inherited `CPointsMap`
  * buffers (notably `insertAnotherMap()`, used to copy map layers out for

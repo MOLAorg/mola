@@ -474,6 +474,7 @@ void VoxelStatsMap::internal_clear()
 {
   cells_.clear();
   blocks_.clear();
+  scanGroups_.ptr.reset();
   scans_inserted_ = 0;
   invalidateCaches();
 }

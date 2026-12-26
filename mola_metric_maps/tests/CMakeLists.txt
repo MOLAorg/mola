@@ -129,6 +129,16 @@ mola_add_test(
   mola_metric_maps
 )
 
+# It replaces the global operator new, which does not reach a DLL:
+if(NOT WIN32)
+  mola_add_test(
+    TARGET  test-mola_metric_maps_memory
+    SOURCES test-mola_metric_maps_memory.cpp
+    LINK_LIBRARIES
+    mola_metric_maps
+  )
+endif()
+
 # LiDAR-odometry-like stress test. Meant to be run under a sanitizer or
 # valgrind too, see tests/README-sanitizers.md
 mola_add_test(
