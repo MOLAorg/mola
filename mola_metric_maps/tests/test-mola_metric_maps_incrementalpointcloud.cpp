@@ -1666,6 +1666,47 @@ void test_index_edge_cases(mola::PointIndexType type, bool async)
 }
 
 // -------------------------------------------------------------------------
+// The closest point is right outside of the voxel of the query, and another one
+// inside of it is farther by just a few units in the last place.
+void test_neighbor_right_outside_of_query_voxel(mola::PointIndexType type)
+{
+  const mrpt::math::TPoint3Df query(0.5f, 0.5f, 0.5f);
+  constexpr float             sqrDistOutside = 0.25f;
+
+  for (int axis = 0; axis < 3; axis++)
+  {
+    for (const bool upperSide : {false, true})
+    {
+      auto outside  = query;
+      outside[axis] = upperSide ? 1.0f : -1e-9f;
+      auto inside   = query;
+      inside[axis] += 0.3000003f;
+      inside[(axis + 1) % 3] += 0.4000003f;
+
+      mola::IncrementalPointCloud map;
+      map.creationOptions.index_voxel_size = 1.0f;
+      useIndex(map, type);
+      map.insertPoint(inside);
+      map.insertPoint(outside);
+
+      mrpt::math::TPoint3Df p;
+      float                 d  = 0;
+      uint64_t              id = 0;
+      ASSERT_(map.nn_single_search(query, p, d, id));
+      ASSERT_EQUAL_(id, 1U);
+      ASSERT_EQUAL_(d, sqrDistOutside);
+
+      std::vector<mrpt::math::TPoint3Df> pts;
+      std::vector<float>                 dists;
+      std::vector<uint64_t>              ids;
+      map.nn_radius_search(query, 0.2500003f, pts, dists, ids, 0 /*maxPoints*/);
+      ASSERT_EQUAL_(ids.size(), 1U);
+      ASSERT_EQUAL_(ids[0], 1U);
+    }
+  }
+}
+
+// -------------------------------------------------------------------------
 // A point the voxel index cannot bucket (more than 2^30 voxels away from the
 // origin) is left out of it, as a non-finite one is, without disturbing the
 // others; a query that far is still answered.
@@ -1784,6 +1825,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_partly_emptied_voxels(mola::PointIndexType::KDTree, false);
     test_index_edge_cases(mola::PointIndexType::VoxelHash, false);
     test_index_edge_cases(mola::PointIndexType::KDTree, false);
+    test_neighbor_right_outside_of_query_voxel(mola::PointIndexType::VoxelHash);
+    test_neighbor_right_outside_of_query_voxel(mola::PointIndexType::KDTree);
     test_voxel_index_unindexable_points();
     test_index_options();
     test_kdtree_bake_skipped_for_voxel_index();
