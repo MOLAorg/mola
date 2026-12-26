@@ -52,7 +52,8 @@ std::size_t headerSize(std::size_t alignment)
   return std::max({alignment, alignof(std::max_align_t), sizeof(std::size_t)});
 }
 
-void* allocate(std::size_t n, std::size_t alignment)
+/// Returns null if there is no memory.
+void* tryAllocate(std::size_t n, std::size_t alignment) noexcept
 {
   const std::size_t header = headerSize(alignment);
   // aligned_alloc() only takes multiples of the alignment:
@@ -60,11 +61,21 @@ void* allocate(std::size_t n, std::size_t alignment)
   auto*             base  = static_cast<char*>(std::aligned_alloc(header, total));
   if (base == nullptr)
   {
-    throw std::bad_alloc();
+    return nullptr;
   }
   *reinterpret_cast<std::size_t*>(base) = n;
   liveBytes += static_cast<int64_t>(n);
   return base + header;
+}
+
+void* allocate(std::size_t n, std::size_t alignment)
+{
+  void* p = tryAllocate(n, alignment);
+  if (p == nullptr)
+  {
+    throw std::bad_alloc();
+  }
+  return p;
 }
 
 void release(void* p, std::size_t alignment) noexcept
@@ -78,33 +89,60 @@ void release(void* p, std::size_t alignment) noexcept
   std::free(base);
 }
 
-std::size_t toSize(std::align_val_t a) { return static_cast<std::size_t>(a); }
+using nothrow_t = std::nothrow_t;
+using align_t   = std::align_val_t;
+
+std::size_t toSize(align_t a) { return static_cast<std::size_t>(a); }
 }  // namespace
 
 void* operator new(std::size_t n) { return allocate(n, 1); }
 void* operator new[](std::size_t n) { return allocate(n, 1); }
-void* operator new(std::size_t n, std::align_val_t a) { return allocate(n, toSize(a)); }
-void* operator new[](std::size_t n, std::align_val_t a) { return allocate(n, toSize(a)); }
+void* operator new(std::size_t n, align_t a) { return allocate(n, toSize(a)); }
+void* operator new[](std::size_t n, align_t a) { return allocate(n, toSize(a)); }
+
+// Also these ones, or those of a sanitizer would be used, whose memory has no size before it:
+void* operator new(std::size_t n, const nothrow_t&) noexcept { return tryAllocate(n, 1); }
+void* operator new[](std::size_t n, const nothrow_t&) noexcept { return tryAllocate(n, 1); }
+void* operator new(std::size_t n, align_t a, const nothrow_t&) noexcept
+{
+  return tryAllocate(n, toSize(a));
+}
+void* operator new[](std::size_t n, align_t a, const nothrow_t&) noexcept
+{
+  return tryAllocate(n, toSize(a));
+}
+void operator delete(void* p, const nothrow_t&) noexcept { release(p, 1); }
+void operator delete[](void* p, const nothrow_t&) noexcept { release(p, 1); }
+void operator delete(void* p, align_t a, const nothrow_t&) noexcept { release(p, toSize(a)); }
+void operator delete[](void* p, align_t a, const nothrow_t&) noexcept { release(p, toSize(a)); }
 
 void operator delete(void* p) noexcept { release(p, 1); }
 void operator delete[](void* p) noexcept { release(p, 1); }
 void operator delete(void* p, std::size_t) noexcept { release(p, 1); }
 void operator delete[](void* p, std::size_t) noexcept { release(p, 1); }
-void operator delete(void* p, std::align_val_t a) noexcept { release(p, toSize(a)); }
-void operator delete[](void* p, std::align_val_t a) noexcept { release(p, toSize(a)); }
-void operator delete(void* p, std::size_t, std::align_val_t a) noexcept { release(p, toSize(a)); }
-void operator delete[](void* p, std::size_t, std::align_val_t a) noexcept { release(p, toSize(a)); }
+void operator delete(void* p, align_t a) noexcept { release(p, toSize(a)); }
+void operator delete[](void* p, align_t a) noexcept { release(p, toSize(a)); }
+void operator delete(void* p, std::size_t, align_t a) noexcept { release(p, toSize(a)); }
+void operator delete[](void* p, std::size_t, align_t a) noexcept { release(p, toSize(a)); }
 
 namespace
 {
+using mola::internal::IncrementalKDTree;
+
+std::unique_ptr<IncrementalKDTree> createVoxelIndex()
+{
+  IncrementalKDTree::Params params;
+  params.type       = IncrementalKDTree::Type::VoxelHash;
+  params.voxel_size = 1.0f;
+  return IncrementalKDTree::Create(params);
+}
+
 /// Not if a tool like valgrind has put its own functions in place of the ones above.
 bool isMemoryCounted()
 {
-  const int64_t before  = liveBytes;
-  void* p               = ::operator new(1);
-  const bool  isCounted = liveBytes != before;
-  ::          operator delete(p);
-  return isCounted;
+  const int64_t before = liveBytes;
+  const auto    index  = createVoxelIndex();
+  return liveBytes > before;
 }
 
 // -------------------------------------------------------------------------
@@ -118,8 +156,6 @@ enum class Removal : uint8_t
 // again what the points left behind had taken.
 void test_voxel_index_of_a_moving_window(Removal removal)
 {
-  using mola::internal::IncrementalKDTree;
-
   // The window holds the last two places. In each one, every point is alone in its
   // voxel and in its group of voxels:
   constexpr int      POINTS_PER_AXIS = 10;
@@ -135,10 +171,7 @@ void test_voxel_index_of_a_moving_window(Removal removal)
   std::vector<float> ys(2 * PLACE_POINTS);
   std::vector<float> zs(2 * PLACE_POINTS);
 
-  IncrementalKDTree::Params params;
-  params.type       = IncrementalKDTree::Type::VoxelHash;
-  params.voxel_size = 1.0f;
-  const auto index  = IncrementalKDTree::Create(params);
+  const auto index = createVoxelIndex();
   index->setPointBuffers(xs.data(), ys.data(), zs.data(), xs.size());
 
   int64_t afterWarmUp = 0;
