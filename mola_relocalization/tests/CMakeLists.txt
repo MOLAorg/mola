@@ -8,6 +8,13 @@ mola_add_test(
     mola::mola_relocalization
 )
 
+mola_add_test(
+  TARGET  test-search-scan-in-map
+  SOURCES test-search-scan-in-map.cpp
+  LINK_LIBRARIES
+    mola::mola_relocalization
+)
+
 if(mola_test_datasets_FOUND)
 #message(STATUS "mola_test_datasets: ${mola_test_datasets_DIR}")
 
