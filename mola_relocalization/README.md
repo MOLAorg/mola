@@ -37,6 +37,36 @@ Example result for the `mola::RelocalizationLikelihood_SE2` method (from a unit 
 
 **Figure:** (top-left) Reference map. (bottom-left) Query map (actually, a decimated version is used internally). (top-right) Visualization of a slice of the returned likelihood field over a SE(2) ROI. The "slice" is for orientation (phi) equal to 0 (close to the actual pose transformation between the two maps). (bottom-right) The same likelihood slice, in real (x,y) coordinates (meters). The clear peak reveals, approximately, the location of the sought SE(2) transformation between the maps. Further refining is possible using [ICP](https://github.com/MOLAorg/mp2p_icp) using this as initial guess.
 
+## Method #3: mola::search_scan_in_map()
+
+Takes the points of a map, a scan, and a central pose, and returns the poses
+around it (a regular grid of x, y, z and yaw) where the scan overlaps the map
+the most. It only counts points of the scan in occupied voxels of the map, so
+it covers a region of tens of meters in a fraction of a second, without any
+initial guess, but its results are as coarse as the voxels and the best one is
+not always the right one. It is meant as the first stage of a search: refine its
+results with ICP using `mola::refine_relocalization_candidates()`, and then
+use `mola::select_relocalization_candidate()` to know whether there is a clear winner:
+
+```cpp
+std::vector<mola::RelocalizationICP_SE2::Candidate> candidates;
+for (const auto& r : mola::search_scan_in_map({&mapPoints}, scanPoints, center, params))
+{
+  // The score only sorts the candidates. It is not an ICP quality, which comes next:
+  candidates.push_back({r.pose, r.score, r.pose});
+}
+const auto refined = mola::refine_relocalization_candidates(
+    candidates, scan, map, icp, icpParameters, modes);
+const auto selected = mola::select_relocalization_candidate(refined, modes);
+if (selected.best && selected.unambiguous && selected.best->quality > minimumQuality)
+{
+  // Localized at selected.best->pose
+}
+```
+
+There is a best candidate even if the scan is not in the map at all, hence the check
+of its quality.
+
 
 ## Build and install
 Refer to the [root MOLA repository](https://github.com/MOLAorg/mola).

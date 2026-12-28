@@ -21,7 +21,9 @@
 #include <mp2p_icp/ICP.h>
 #include <mp2p_icp/Parameters.h>
 #include <mp2p_icp/metricmap.h>
+#include <mrpt/maps/CPointsMap.h>
 #include <mrpt/math/TPose2D.h>
+#include <mrpt/math/TPose3D.h>
 #include <mrpt/obs/CSensoryFrame.h>
 #include <mrpt/poses/CPosePDFGrid.h>
 
@@ -33,6 +35,9 @@
 
 /// RelocalizationICP_SE2::Input has abort_requested, and Output has aborted:
 #define MOLA_RELOCALIZATION_HAS_ABORT 1
+
+/// search_scan_in_map() exists:
+#define MOLA_RELOCALIZATION_HAS_SCAN_SEARCH 1
 #include <optional>
 #include <vector>
 
@@ -229,6 +234,71 @@ auto refine_relocalization_candidates(
 auto select_relocalization_candidate(
     const std::vector<RelocalizationICP_SE2::Candidate>& candidates,
     const CandidateSelectionParameters&                  params = {}) -> CandidateSelection;
+
+/** Parameters of search_scan_in_map().
+ *
+ * \ingroup mola_relocalization_grp
+ */
+struct ScanSearchParameters
+{
+  // Searched region, around the central pose:
+  double half_xy  = 3.0;  //!< [m] Half side of the square in x and y
+  double half_z   = 0.0;  //!< [m] Same, in height
+  double half_yaw = mrpt::DEG2RAD(60.0);  //!< [rad]
+
+  double voxel_size = 0.5;  //!< [m] Also the step in x and y
+  double yaw_step   = mrpt::DEG2RAD(3.0);  //!< [rad]
+
+  // Points of the scan in use: one per voxel (of the scan), so that near surfaces do not count more
+  // than far ones. The ground overlaps the map at any pose, so the points close to the lowest ones
+  // are left out, unless there are too few others.
+  double max_range     = 45.0;  //!< [m] Horizontal distance to the sensor
+  double max_height    = 8.0;  //!< [m] Over or under the sensor
+  double ground_height = 0.4;  //!< [m] Over the lowest points
+  size_t max_points    = 800;
+
+  // Optional preference for the places close to the expected position, e.g. that of the last known
+  // motion: what the overlap loses per meter of distance to it.
+  std::optional<mrpt::math::TPoint3D> expected_position;
+  double                              loss_per_meter = 0.0;  //!< [1/m]
+
+  // Results closer than both of these are the same one:
+  double min_distance     = 2.0;  //!< [m] In x and y
+  double min_yaw_distance = mrpt::DEG2RAD(15.0);  //!< [rad]
+  size_t max_results      = 16;
+};
+
+/// One result of search_scan_in_map()
+struct ScanSearchResult
+{
+  mrpt::math::TPose3D pose;
+  double              overlap = .0;  //!< [0,1] Share of the points of the scan on the map
+
+  /// The overlap, minus the loss of its distance to the expected position, if any (not under 0).
+  double score = .0;
+};
+
+/** Finds the poses where a scan overlaps a map of points the most, over a regular grid of x, y, z
+ *  and yaw around `center`, whose pitch and roll are kept.
+ *
+ *  It only counts how many points of the scan fall in occupied voxels of the map, for all the poses
+ *  of the grid. So it is fast and needs no initial guess nor normals, but it is as coarse as its
+ *  voxels, and the best overlap is not always the right place: refine the results with ICP (see
+ *  refine_relocalization_candidates()), and then compare their quality (see
+ *  select_relocalization_candidate()). There are results even if the scan is not in the map at all,
+ *  so check the ICP quality of the selected one, too, before using it.
+ *
+ *  \param map The points of the map, in one or more layers.
+ *  \param scan The points of the scan, in its own frame.
+ *  \return The distinct poses with the best scores, best first. Empty if the scan has no valid
+ *          points.
+ *
+ * \ingroup mola_relocalization_grp
+ */
+auto search_scan_in_map(
+    const std::vector<const mrpt::maps::CPointsMap*>& map, const mrpt::maps::CPointsMap& scan,
+    const mrpt::math::TPose3D& center, const ScanSearchParameters& params = {})
+    -> std::vector<ScanSearchResult>;
 
 /** Finds the SE(2) poses with the top given percentile likelihood, and returns
  *  them sorted by likelihood (higher values are better matches).
