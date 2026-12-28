@@ -249,9 +249,9 @@ struct ScanSearchParameters
   double voxel_size = 0.5;  //!< [m] Also the step in x and y
   double yaw_step   = mrpt::DEG2RAD(3.0);  //!< [rad]
 
-  // Points of the scan in use: one per voxel, so that near surfaces do not count more than far
-  // ones. The ground overlaps the map at any pose, so the points close to the lowest ones are left
-  // out, unless there are too few others.
+  // Points of the scan in use: one per voxel (of the scan), so that near surfaces do not count more
+  // than far ones. The ground overlaps the map at any pose, so the points close to the lowest ones
+  // are left out, unless there are too few others.
   double max_range     = 45.0;  //!< [m] Horizontal distance to the sensor
   double max_height    = 8.0;  //!< [m] Over or under the sensor
   double ground_height = 0.4;  //!< [m] Over the lowest points
@@ -285,7 +285,8 @@ struct ScanSearchResult
  *  of the grid. So it is fast and needs no initial guess nor normals, but it is as coarse as its
  *  voxels, and the best overlap is not always the right place: refine the results with ICP (see
  *  refine_relocalization_candidates()), and then compare their quality (see
- *  select_relocalization_candidate()).
+ *  select_relocalization_candidate()). There are results even if the scan is not in the map at all,
+ *  so check the ICP quality of the selected one, too, before using it.
  *
  *  \param map The points of the map, in one or more layers.
  *  \param scan The points of the scan, in its own frame.

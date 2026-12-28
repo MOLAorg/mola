@@ -26,10 +26,20 @@
 #include <cmath>
 #include <cstdint>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace
 {
+/// Steps to cover a length: limited, so that the number of cells of any grid fits in 64 bits.
+int steps_to_cover(double length, double step)
+{
+  constexpr double MAX_STEPS = 30'000;
+  const double     n         = std::ceil(length / step);
+  ASSERTMSG_(n <= MAX_STEPS, "The region to search is too large for the size of its steps");
+  return static_cast<int>(n);
+}
+
 /// Voxels, in a box around a point, that hold some point of the map
 class OccupancyGrid
 {
@@ -37,8 +47,8 @@ class OccupancyGrid
   OccupancyGrid(
       const mrpt::math::TPoint3D& center, double half_xy, double half_z, double voxel_size)
       : inv_(1.0 / voxel_size),
-        n_(2 * static_cast<int>(std::ceil(half_xy * inv_)) + 1),
-        nz_(2 * static_cast<int>(std::ceil(half_z * inv_)) + 1),
+        n_(2 * steps_to_cover(half_xy, voxel_size) + 1),
+        nz_(2 * steps_to_cover(half_z, voxel_size) + 1),
         x0_(center.x - 0.5 * n_ * voxel_size),
         y0_(center.y - 0.5 * n_ * voxel_size),
         z0_(center.z - 0.5 * nz_ * voxel_size),
@@ -162,9 +172,9 @@ struct PoseGrid
   static constexpr int STEP_Z = 2;
 
   explicit PoseGrid(const mola::ScanSearchParameters& p)
-      : nxy(static_cast<int>(std::ceil(p.half_xy / p.voxel_size))),
-        nz(static_cast<int>(std::ceil(p.half_z / (STEP_Z * p.voxel_size)))),
-        nyaw(static_cast<int>(std::ceil(p.half_yaw / p.yaw_step)))
+      : nxy(steps_to_cover(p.half_xy, p.voxel_size)),
+        nz(steps_to_cover(p.half_z, STEP_Z * p.voxel_size)),
+        nyaw(steps_to_cover(p.half_yaw, p.yaw_step))
   {
   }
 
@@ -183,7 +193,11 @@ struct PoseGrid
     int z   = 0;
     int yaw = 0;  // [steps]
 
-    int squared_distance() const { return x * x + y * y + z * z; }
+    int64_t squared_distance() const
+    {
+      return static_cast<int64_t>(x) * x + static_cast<int64_t>(y) * y +
+             static_cast<int64_t>(z) * z;
+    }
   };
   Shift shift(size_t index) const
   {
@@ -234,11 +248,11 @@ std::vector<uint16_t> count_hits(
 }
 
 /// ScanSearchParameters::loss_per_meter, in points of the scan, for each position of the grid
-std::vector<int> position_losses(
+std::vector<double> position_losses(
     const PoseGrid& poses, const mrpt::math::TPose3D& center,
     const mola::ScanSearchParameters& params, size_t point_count)
 {
-  std::vector<int> losses(poses.slice() * (2 * poses.nz + 1), 0);
+  std::vector<double> losses(poses.slice() * (2 * poses.nz + 1), 0);
   if (!params.expected_position || params.loss_per_meter <= 0)
   {
     return losses;
@@ -249,9 +263,7 @@ std::vector<int> position_losses(
     const auto                 s = poses.shift(i);
     const mrpt::math::TPoint3D d(
         s.x * params.voxel_size, s.y * params.voxel_size, s.z * params.voxel_size);
-    const double distance = (center.translation() + d - *params.expected_position).norm();
-    // (more than all the points is the same)
-    losses[i] = static_cast<int>(std::min<double>(k * distance, UINT16_MAX));
+    losses[i] = k * (center.translation() + d - *params.expected_position).norm();
   }
   return losses;
 }
@@ -269,11 +281,7 @@ auto mola::search_scan_in_map(
   ASSERT_GE_(params.half_yaw, 0);
   ASSERT_LE_(params.max_points, static_cast<size_t>(UINT16_MAX));  // the type of the counters
 
-  const auto points = points_to_match(scan, center, params);
-  if (points.empty())
-  {
-    return {};
-  }
+  const PoseGrid poses(params);
 
   // With room for all the points at all the poses, whose range is rounded up to whole steps:
   const double  margin_xy = 2 * params.voxel_size;
@@ -281,6 +289,13 @@ auto mola::search_scan_in_map(
   OccupancyGrid grid(
       center.translation(), params.half_xy + params.max_range + margin_xy,
       params.half_z + params.max_height + margin_z, params.voxel_size);
+
+  const auto points = points_to_match(scan, center, params);
+  if (points.empty())
+  {
+    return {};
+  }
+
   for (const auto* layer : map)
   {
     ASSERT_(layer);
@@ -293,21 +308,17 @@ auto mola::search_scan_in_map(
     }
   }
 
-  const PoseGrid poses(params);
-  const auto     hits = count_hits(grid, poses, center, points, params.yaw_step);
+  const auto hits = count_hits(grid, poses, center, points, params.yaw_step);
 
   // The score of a pose, in points of the scan:
   const auto losses = position_losses(poses, center, params, points.size());
   const auto score  = [&](size_t index)
-  {
-    const int s = static_cast<int>(hits[index]) - losses[index % losses.size()];
-    return static_cast<size_t>(std::max(0, s));
-  };
+  { return std::max(0.0, static_cast<double>(hits[index]) - losses[index % losses.size()]); };
 
-  std::vector<size_t> histogram(points.size() + 1, 0);
+  std::vector<size_t> histogram(points.size() + 1, 0);  // of its integer part
   for (size_t i = 0; i < hits.size(); i++)
   {
-    histogram[score(i)]++;
+    histogram[static_cast<size_t>(score(i))]++;
   }
 
   // Best poses first. Only as many as needed are sorted: those with at least `min_score`.
@@ -329,26 +340,31 @@ auto mola::search_scan_in_map(
     struct Cell
     {
       size_t          index = 0;
-      size_t          score = 0;
+      double          score = 0;
       PoseGrid::Shift shift;
     };
     std::vector<Cell> cells;
     cells.reserve(count);
     for (size_t i = 0; i < hits.size(); i++)
     {
-      const size_t sc = score(i);
-      if (sc >= min_score && sc < max_score)
+      const double sc  = score(i);
+      const auto   bin = static_cast<size_t>(sc);
+      if (bin >= min_score && bin < max_score)
       {
         cells.push_back({i, sc, poses.shift(i)});
       }
     }
-    // With the same score, the closest to the center:
+    // With the same score, the closest to the center, first in position and then in yaw:
     std::stable_sort(
         cells.begin(), cells.end(),
         [](const Cell& a, const Cell& b)
         {
-          return a.score != b.score ? a.score > b.score
-                                    : a.shift.squared_distance() < b.shift.squared_distance();
+          if (a.score != b.score)
+          {
+            return a.score > b.score;
+          }
+          return std::make_pair(a.shift.squared_distance(), std::abs(a.shift.yaw)) <
+                 std::make_pair(b.shift.squared_distance(), std::abs(b.shift.yaw));
         });
 
     for (const auto& cell : cells)
@@ -364,7 +380,7 @@ auto mola::search_scan_in_map(
       r.pose.z += cell.shift.z * params.voxel_size;
       r.pose.yaw = mrpt::math::wrapToPi(center.yaw + cell.shift.yaw * params.yaw_step);
       r.overlap  = static_cast<double>(hits[cell.index]) / static_cast<double>(points.size());
-      r.score    = static_cast<double>(cell.score) / static_cast<double>(points.size());
+      r.score    = cell.score / static_cast<double>(points.size());
 
       const bool known = std::any_of(
           out.begin(), out.end(),

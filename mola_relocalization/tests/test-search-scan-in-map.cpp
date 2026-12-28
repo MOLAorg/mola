@@ -220,6 +220,66 @@ void test_expected_position()
   ASSERT_LT_(std::abs(found[0].pose.x - truth.x), 0.75);
 }
 
+// The preference for the expected position counts even if it is worth less than one point.
+void test_small_losses()
+{
+  mrpt::maps::CSimplePointsMap map;
+  map.insertPoint(0.0f, 0.0f, 0.0f);
+  map.insertPoint(1.0f, 0.0f, 0.0f);
+  mrpt::maps::CSimplePointsMap scan;
+  scan.insertPoint(0.0f, 0.0f, 0.0f);
+
+  mola::ScanSearchParameters params;
+  params.half_xy           = 1.0;
+  params.half_yaw          = 0.0;
+  params.max_results       = 1;
+  params.expected_position = mrpt::math::TPoint3D(1.0, 0, 0);
+  params.loss_per_meter    = 0.01;
+  auto found               = mola::search_scan_in_map({&map}, scan, {0, 0, 0, 0, 0, 0}, params);
+  ASSERT_EQUAL_(found.size(), 1U);
+  ASSERT_NEAR_(found[0].pose.x, 1.0, 1e-9);
+  ASSERT_NEAR_(found[0].score, 1.0, 1e-9);
+
+  params.expected_position = mrpt::math::TPoint3D(-1.0, 0, 0);
+  found                    = mola::search_scan_in_map({&map}, scan, {0, 0, 0, 0, 0, 0}, params);
+  ASSERT_EQUAL_(found.size(), 1U);
+  ASSERT_NEAR_(found[0].pose.x, 0.0, 1e-9);
+  ASSERT_NEAR_(found[0].score, 0.99, 1e-9);
+}
+
+// With the same overlap at any yaw, the central one.
+void test_ties_in_yaw()
+{
+  mrpt::maps::CSimplePointsMap map;
+  map.insertPoint(0.0f, 0.0f, 0.0f);
+
+  mola::ScanSearchParameters params;
+  params.half_xy     = 1.0;
+  params.max_results = 1;
+  const auto found   = mola::search_scan_in_map({&map}, map, {0, 0, 0, 0.3, 0, 0}, params);
+  ASSERT_EQUAL_(found.size(), 1U);
+  ASSERT_NEAR_(found[0].pose.yaw, 0.3, 1e-9);
+}
+
+// Refused, instead of an overflow of the size of the grids.
+void test_too_many_voxels()
+{
+  const auto map = make_room();
+
+  mola::ScanSearchParameters params;
+  params.voxel_size = 1e-9;
+  bool refused      = false;
+  try
+  {
+    mola::search_scan_in_map({&map}, map, {0, 0, 0, 0, 0, 0}, params);
+  }
+  catch (const std::exception&)
+  {
+    refused = true;
+  }
+  ASSERT_(refused);
+}
+
 void test_map_in_layers_and_invalid_points()
 {
   const auto    room = make_room();
@@ -268,6 +328,9 @@ int main()
     test_ends_of_the_region();
     test_results_are_distinct_and_sorted();
     test_expected_position();
+    test_small_losses();
+    test_ties_in_yaw();
+    test_too_many_voxels();
     test_map_in_layers_and_invalid_points();
     std::cout << "Test successful." << std::endl;
     return 0;

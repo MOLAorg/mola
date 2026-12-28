@@ -45,8 +45,27 @@ the most. It only counts points of the scan in occupied voxels of the map, so
 it covers a region of tens of meters in a fraction of a second, without any
 initial guess, but its results are as coarse as the voxels and the best one is
 not always the right one. It is meant as the first stage of a search: refine its
-results with ICP by means of `mola::refine_relocalization_candidates()`, and then
-use `mola::select_relocalization_candidate()` to know whether there is a clear winner.
+results with ICP using `mola::refine_relocalization_candidates()`, and then
+use `mola::select_relocalization_candidate()` to know whether there is a clear winner:
+
+```cpp
+std::vector<mola::RelocalizationICP_SE2::Candidate> candidates;
+for (const auto& r : mola::search_scan_in_map({&mapPoints}, scanPoints, center, params))
+{
+  // The score only sorts the candidates. It is not an ICP quality, which comes next:
+  candidates.push_back({r.pose, r.score, r.pose});
+}
+const auto refined = mola::refine_relocalization_candidates(
+    candidates, scan, map, icp, icpParameters, modes);
+const auto selected = mola::select_relocalization_candidate(refined, modes);
+if (selected.best && selected.unambiguous && selected.best->quality > minimumQuality)
+{
+  // Localized at selected.best->pose
+}
+```
+
+There is a best candidate even if the scan is not in the map at all, hence the check
+of its quality.
 
 
 ## Build and install
