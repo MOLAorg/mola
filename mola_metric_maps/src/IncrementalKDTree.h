@@ -19,6 +19,7 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -191,6 +192,19 @@ class IncrementalKDTree
   /// Appends every neighbor closer than `radiusSqr` (squared distance), closest first.
   virtual void radiusSearch(
       const float query[3], float radiusSqr, std::vector<Neighbor>& out) const = 0;
+
+  /** Whether there is a point closer than `radiusSqr` (squared distance) whose
+   *  value in `slotValues`, one per point slot, is not above `maxValue`.
+   */
+  [[nodiscard]] virtual bool hasPointWithin(
+      const float query[3], float radiusSqr, const float* slotValues, float maxValue) const
+  {
+    std::vector<Neighbor> near;
+    radiusSearch(query, radiusSqr, near);
+    return std::any_of(
+        near.begin(), near.end(),
+        [&](const Neighbor& n) { return slotValues[n.index] <= maxValue; });
+  }
 
   /** @} */
 

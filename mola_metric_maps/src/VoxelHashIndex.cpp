@@ -355,6 +355,33 @@ class VoxelHashIndex : public IncrementalKDTree
         { return a.dist_sqr < b.dist_sqr || (a.dist_sqr == b.dist_sqr && a.index < b.index); });
   }
 
+  // As the one of the base class, but it stops at the first point found.
+  [[nodiscard]] bool hasPointWithin(
+      const float query[3], float radiusSqr, const float* slotValues, float maxValue) const override
+  {
+    if (live_ == 0 || !(radiusSqr > 0) || !isFinite(query))
+    {
+      return false;
+    }
+
+    constexpr float NOTHING_IS_REACHABLE = -1.0f;
+
+    float      bound = radiusSqr;
+    const auto visit = [&](const Voxel& v)
+    {
+      for (std::size_t k = 0; k < v.pts.size() && bound > 0; k++)
+      {
+        const Entry e = v.pts.get(k);
+        if (sqrDist(e, query) < radiusSqr && slotValues[e.slot] <= maxValue)
+        {
+          bound = NOTHING_IS_REACHABLE;
+        }
+      }
+    };
+    search(query, std::sqrt(static_cast<double>(radiusSqr)), bound, visit, []() {});
+    return bound == NOTHING_IS_REACHABLE;
+  }
+
  private:
   struct Entry
   {

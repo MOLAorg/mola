@@ -167,6 +167,14 @@ if(mola_test_datasets_FOUND)
 endif()
 
 mola_add_test(
+  TARGET  test-mola_metric_maps_incrementalpointcloud_pairs
+  SOURCES test-mola_metric_maps_incrementalpointcloud-pairs.cpp
+  LINK_LIBRARIES
+  mola_metric_maps
+  Eigen3::Eigen
+)
+
+mola_add_test(
   TARGET  test-mola_metric_maps_covariance_shape
   SOURCES test-covariance-shape.cpp
   LINK_LIBRARIES

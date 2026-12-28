@@ -42,6 +42,7 @@
 #include "IncrementalKDTree.h"
 #include "cov_diagnostics.h"
 #include "covariance_shape.h"
+#include "joint_direction.h"
 #include "view_direction_test.h"
 
 #if defined(MOLA_METRIC_MAPS_USE_TBB)
@@ -74,6 +75,19 @@ constexpr std::size_t MAX_COORDINATE_PROBES = 8;
 
 /// Equality that also holds for the NaNs marking blanked (free) storage slots.
 bool sameCoordinate(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
+
+/// Path at the insertion of the points of unknown age, never of a new surface.
+constexpr float UNKNOWN_AGE = -std::numeric_limits<float>::infinity();
+
+Eigen::Vector3f toEigen(const std::array<float, 3>& v) { return {v[0], v[1], v[2]}; }
+
+/// Symmetric matrix from its upper triangle, by rows.
+Eigen::Matrix3f toEigen(const std::array<float, 6>& v)
+{
+  Eigen::Matrix3f m;
+  m << v[0], v[1], v[2], v[1], v[3], v[4], v[2], v[4], v[5];
+  return m;
+}
 
 /// The value written into blanked (free) storage slots.
 constexpr float NO_POINT = std::numeric_limits<float>::quiet_NaN();
@@ -272,6 +286,8 @@ void IncrementalPointCloud::createEmptyIndex()
   cov_.assign(n, mrpt::math::CMatrixFloat33());
   cov_valid_.assign(n, COV_NONE);
   provisional_cov_slots_.clear();
+  insertion_path_.assign(n, UNKNOWN_AGE);
+  has_points_of_unknown_age_ = n != 0;
 
   if (creationOptions.reserve_points != 0)
   {
@@ -315,6 +331,10 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
 
   const std::size_t n = m_x.size();
 
+  // The slots do not change, so their points keep their age:
+  std::vector<float> insertionPath = std::move(insertion_path_);
+  insertionPath.resize(n, currentInsertionPath());
+
   // Slots appended after the last indexing are not in the tree yet, but live:
   const std::size_t appended = n > indexed_up_to_ ? n - indexed_up_to_ : 0;
 
@@ -322,6 +342,7 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
   {
     // No dead slot to preserve: the cheaper bulk path indexes everything.
     me->resetIndex();
+    insertion_path_ = std::move(insertionPath);
     return;
   }
 
@@ -336,6 +357,7 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
   }
 
   me->createEmptyIndex();
+  insertion_path_ = std::move(insertionPath);
 
   for (std::size_t i = 0; i < n; i++)
   {
@@ -353,6 +375,11 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
   indexed_up_to_ = n;
 
   refreshCoordinatesWatch();
+}
+
+float IncrementalPointCloud::currentInsertionPath() const
+{
+  return last_insertion_position_ ? static_cast<float>(path_) : UNKNOWN_AGE;
 }
 
 void IncrementalPointCloud::refreshCoordinatesWatch() const
@@ -418,6 +445,11 @@ void IncrementalPointCloud::reserve(std::size_t newLength)
   // of an insertion:
   cov_.reserve(m_x.capacity());
   cov_valid_.reserve(m_x.capacity());
+  insertion_path_.reserve(m_x.capacity());
+  if (usesJointDirection())
+  {
+    shape_.reserve(m_x.capacity());
+  }
 
   if (index_) refreshPointBuffers();
 }
@@ -465,8 +497,11 @@ void IncrementalPointCloud::ensureIndexUpToDate() const
   if (rewritten)
   {
     // The transform behind such a rewrite is unknown, so the stored view
-    // directions can no longer be trusted to be in this map's frame:
-    clearViewFields(*const_cast<IncrementalPointCloud*>(this));
+    // directions can no longer be trusted to be in this map's frame, nor the
+    // place of the last insertion:
+    auto* me = const_cast<IncrementalPointCloud*>(this);
+    clearViewFields(*me);
+    me->last_insertion_position_.reset();
   }
 
   if (n < indexed_up_to_)
@@ -494,9 +529,12 @@ void IncrementalPointCloud::ensureIndexUpToDate() const
   // Points appended through the inherited CPointsMap API: index the new tail.
   cov_.resize(n);
   cov_valid_.resize(n, COV_NONE);
+  insertion_path_.resize(n);
+  has_points_of_unknown_age_ = has_points_of_unknown_age_ || !last_insertion_position_;
   for (std::size_t i = indexed_up_to_; i < n; i++)
   {
-    cov_valid_[i] = COV_NONE;
+    cov_valid_[i]      = COV_NONE;
+    insertion_path_[i] = currentInsertionPath();
   }
 
   refreshPointBuffers();
@@ -543,6 +581,8 @@ void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppend
 
   cov_.resize(n);
   cov_valid_.resize(n, COV_NONE);
+  insertion_path_.resize(n, currentInsertionPath());
+  has_points_of_unknown_age_ = has_points_of_unknown_age_ || !last_insertion_position_;
 
   refreshPointBuffers();
 
@@ -556,7 +596,8 @@ void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppend
     free_slots_.pop_back();
 
     relocatePoint(n - 1 - moved, slot);
-    cov_valid_[slot] = COV_NONE;
+    cov_valid_[slot]      = COV_NONE;
+    insertion_path_[slot] = currentInsertionPath();
     index_->addPoint(slot);
 
     moved++;
@@ -569,6 +610,7 @@ void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppend
     resize(n - moved);
     cov_.resize(m_x.size());
     cov_valid_.resize(m_x.size());
+    insertion_path_.resize(m_x.size());
     refreshPointBuffers();
   }
 
@@ -747,6 +789,11 @@ void IncrementalPointCloud::changeCoordinatesReference(const mrpt::poses::CPose3
   // this map's frame, must turn with them:
   rotateViewFieldsRange(*this, 0, m_x.size(), b);
 
+  if (last_insertion_position_)
+  {
+    last_insertion_position_ = b.composePoint(*last_insertion_position_);
+  }
+
   // The tree's split planes and bounding boxes were built from the previous
   // coordinates, so none of them survives a global re-map. This also drops the
   // cached per-point covariances, which are expressed in this map's frame.
@@ -806,6 +853,16 @@ bool IncrementalPointCloud::internal_insertObservation(
   }
 
   const std::size_t before = m_x.size();
+
+  if (robotPose.has_value())
+  {
+    const mrpt::math::TPoint3D position = robotPose->translation();
+    if (last_insertion_position_)
+    {
+      path_ += (position - *last_insertion_position_).norm();
+    }
+    last_insertion_position_ = position;
+  }
 
   // Let the base class do the observation-type-specific work (it also honors
   // the standard insertionOptions, e.g. minDistBetweenLaserPoints):
@@ -880,6 +937,7 @@ void IncrementalPointCloud::internal_clear()
   m_uint32_fields.clear();
 
   cachedPoints_.reset();
+  last_insertion_position_.reset();
 
   resetIndex();
 
@@ -914,6 +972,18 @@ void IncrementalPointCloud::compact()
   auto lck = mrpt::lockHelper(mtx_);
   ensureIndexUpToDate();
 
+  // In the order that the live points will have, see liveCompactedCopy():
+  std::vector<uint32_t> liveSlots;
+  index_->snapshotLiveIndices(liveSlots);
+  std::sort(liveSlots.begin(), liveSlots.end());
+  std::vector<float> insertionPath;
+  insertionPath.reserve(liveSlots.size());
+  for (const uint32_t slot : liveSlots)
+  {
+    insertionPath.push_back(insertion_path_[slot]);
+  }
+  const auto lastPosition = last_insertion_position_;
+
   if (index_->size() != m_x.size())
   {
     // Copies points and all per-point fields back onto ourselves, dropping the
@@ -924,6 +994,10 @@ void IncrementalPointCloud::compact()
   }
 
   resetIndex();
+
+  // The points keep their age:
+  insertion_path_          = std::move(insertionPath);
+  last_insertion_position_ = lastPosition;
 }
 
 mrpt::maps::CGenericPointsMap::Ptr IncrementalPointCloud::liveCompactedCopy() const
@@ -1127,6 +1201,12 @@ std::size_t IncrementalPointCloud::covCacheThreshold() const
                                                         : creationOptions.k_correspondences_for_cov;
 }
 
+bool IncrementalPointCloud::usesJointDirection() const
+{
+  return creationOptions.joint_pair_direction && creationOptions.plane_regularization_lambda > 0 &&
+         creationOptions.plane_regularization_lambda < 1;
+}
+
 void IncrementalPointCloud::computeCovariance(uint32_t slot) const
 {
   if (cov_valid_[slot] != COV_NONE) return;
@@ -1137,6 +1217,10 @@ void IncrementalPointCloud::computeCovariance(uint32_t slot) const
   // be worth freezing, see below.
   cov_[slot]       = mrpt::math::CMatrixFloat33::Identity();
   cov_valid_[slot] = COV_PROVISIONAL_NEW;
+  if (slot < shape_.size())
+  {
+    shape_[slot] = {};
+  }
 
   const std::size_t liveCount = index_->size();
   if (liveCount < 3)
@@ -1226,21 +1310,55 @@ void IncrementalPointCloud::computeCovariance(uint32_t slot) const
   const double    py = m_y[slot];
   const double    pz = m_z[slot];
   Eigen::Matrix3d M  = Eigen::Matrix3d::Zero();
+  Eigen::Vector3d s  = Eigen::Vector3d::Zero();
   for (std::size_t j = 0; j < found; j++)
   {
     const uint32_t        nIdx = idxs[j];
     const Eigen::Vector3d d(m_x[nIdx] - px, m_y[nIdx] - py, m_z[nIdx] - pz);
     M.noalias() += d * d.transpose();
+    s += d;
   }
   const Eigen::Matrix3d cov = M / static_cast<double>(found);
 
   // Plane regularization of the singular values (see DLIO'2023, or Segal's
   // GICP paper), or the eigenvalues as found when it is switched off:
-  cov_[slot] = internal::shapePointCovariance(cov, creationOptions.plane_regularization_lambda);
+  const double lambda = creationOptions.plane_regularization_lambda;
+  cov_[slot]          = internal::shapePointCovariance(cov, lambda);
+
+  if (!usesJointDirection())
+  {
+    return;
+  }
+
+  // The same neighbors, now about their mean:
+  const Eigen::Vector3d mean     = s / static_cast<double>(found);
+  const Eigen::Matrix3d centered = cov - mean * mean.transpose();
+
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es;
+  es.computeDirect(centered, Eigen::EigenvaluesOnly);  // in ascending order
+
+  // Their distances to the plane, and at least those that the regularization
+  // grants to a perfect plane of this size:
+  const double noise = std::max(es.eigenvalues()[0], 0.0) + lambda * es.eigenvalues()[2];
+  if (!(noise > 0))
+  {
+    return;
+  }
+  const Eigen::Matrix3f spread = (centered / noise).cast<float>();
+  const Eigen::Vector3f normal = internal::discNormal(cov_[slot].asEigen());
+
+  shape_[slot] = {
+      {spread(0, 0), spread(0, 1), spread(0, 2), spread(1, 1), spread(1, 2), spread(2, 2)},
+      {normal.x(), normal.y(), normal.z()}};
 }
 
 void IncrementalPointCloud::ensureCovariancesFor(const std::vector<uint32_t>& slots) const
 {
+  if (usesJointDirection())
+  {
+    shape_.resize(cov_.size());
+  }
+
   // Provisional covariances are only reused while the map content is the one
   // they were computed from: same neighbors, hence the same result.
   if (const uint64_t version = index_->contentVersion(); version != provisional_cov_version_)
@@ -1508,6 +1626,13 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
   std::vector<mp2p_icp::point_with_cov_pair_t> assembled(nMatches);
   std::vector<uint8_t>                         keepPair(nMatches, 1);
 
+  const double          lambda = creationOptions.plane_regularization_lambda;
+  const Eigen::Matrix3d Rd     = R.cast<double>();
+
+  // Both sides must have been made alike:
+  const bool jointDirection = usesJointDirection() && localPc->usesJointDirection() &&
+                              localPc->creationOptions.plane_regularization_lambda == lambda;
+
   const auto assemblePair = [&](std::size_t i)
   {
     const auto& m = matches[i];
@@ -1528,6 +1653,24 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
     p.global_idx = m.global_slot;
     p.local      = {l_xs[m.local_slot], l_ys[m.local_slot], l_zs[m.local_slot]};
     p.global     = {m_x[m.global_slot], m_y[m.global_slot], m_z[m.global_slot]};
+
+    if (jointDirection)
+    {
+      const auto&           shapeGlobal = shape_[m.global_slot];
+      const auto&           shapeLocal  = localPc->shape_[m.local_slot];
+      const Eigen::Vector3d nGlobal     = toEigen(shapeGlobal.normal).cast<double>();
+      const Eigen::Vector3d nLocal      = toEigen(shapeLocal.normal).cast<double>();
+      if (!nGlobal.isZero(0) && !nLocal.isZero(0))
+      {
+        const Eigen::Matrix3f both =
+            toEigen(shapeGlobal.spread) + R * toEigen(shapeLocal.spread) * R.transpose();
+        p.cov_inv.asEigen() =
+            internal::turnedDiscPairInformation(
+                nGlobal, Rd * nLocal, internal::smallestAxis(both.cast<double>()), lambda)
+                .cast<float>();
+        return;
+      }
+    }
 
     // GICP \cite segal2009gicp : (COV_global + R*COV_local*R^T)^-1
     const Eigen::Matrix3f covLocalGlobalFrame =
@@ -1564,6 +1707,11 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
     }
   }
 
+  if (creationOptions.new_surface_path > 0)
+  {
+    weightPairsOfNewSurfaces(localMapPose, outPairings, firstNewPairing);
+  }
+
   // Optional diagnostic; see cov_diagnostics.h. The local covariance is stored
   // in the query cloud's own frame, and a rotation leaves an isotropic
   // fallback unchanged, so it is recognizable without rotating it here.
@@ -1575,6 +1723,59 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
         { return localPc->cov_[p.local_idx]; },
         [&](const mp2p_icp::point_with_cov_pair_t& p) -> const mrpt::math::CMatrixFloat33&
         { return cov_[p.global_idx]; });
+  }
+}
+
+void IncrementalPointCloud::weightPairsOfNewSurfaces(
+    const mrpt::poses::CPose3D& localMapPose, mp2p_icp::MatchedPointWithCovList& pairings,
+    std::size_t firstPairing) const
+{
+  // The path only grows with insertions: add the way from the last one.
+  double path = path_;
+  if (last_insertion_position_)
+  {
+    path += (localMapPose.translation() - *last_insertion_position_).norm();
+  }
+  const auto newestOld = static_cast<float>(path - creationOptions.new_surface_path);
+  const auto radiusSqr = static_cast<float>(mrpt::square(creationOptions.new_surface_path));
+
+  if (newestOld < 0 && !has_points_of_unknown_age_)
+  {
+    return;  // all is new, as at the start: nothing to compare with
+  }
+
+  std::vector<std::size_t> ofNewSurfaces;
+  for (std::size_t i = firstPairing; i < pairings.size(); i++)
+  {
+    const auto& p = pairings[i];
+    if (insertion_path_[p.global_idx] <= newestOld)
+    {
+      continue;
+    }
+    const auto  g    = localMapPose.composePoint(p.local.cast<double>());
+    const float q[3] = {static_cast<float>(g.x), static_cast<float>(g.y), static_cast<float>(g.z)};
+    if (!index_->hasPointWithin(q, radiusSqr, insertion_path_.data(), newestOld))
+    {
+      ofNewSurfaces.push_back(i);
+    }
+  }
+
+  if (ofNewSurfaces.empty())
+  {
+    return;
+  }
+
+  // They only count by their excess over the others. Not zero, since a pair needs
+  // a positive definite matrix, and dropping them would change the share of points
+  // that are paired.
+  constexpr float MIN_WEIGHT = 1e-6f;
+
+  const auto  nNew   = static_cast<float>(ofNewSurfaces.size());
+  const auto  nOther = static_cast<float>(pairings.size() - firstPairing) - nNew;
+  const float weight = std::max(1.0f - nOther / nNew, MIN_WEIGHT);
+  for (const std::size_t i : ofNewSurfaces)
+  {
+    pairings[i].cov_inv.asEigen() *= weight;
   }
 }
 
@@ -1828,7 +2029,8 @@ bool IncrementalPointCloud::trySetCreationOptions(const TCreationOptions& newOpt
       newOpts.max_distance_for_cov != creationOptions.max_distance_for_cov ||
       newOpts.min_neighbors_to_cache_cov != creationOptions.min_neighbors_to_cache_cov ||
       newOpts.max_plane_deviation_for_cov != creationOptions.max_plane_deviation_for_cov ||
-      newOpts.plane_regularization_lambda != creationOptions.plane_regularization_lambda;
+      newOpts.plane_regularization_lambda != creationOptions.plane_regularization_lambda ||
+      newOpts.joint_pair_direction != creationOptions.joint_pair_direction;
 
   creationOptions = newOpts;
 
@@ -1869,6 +2071,8 @@ void IncrementalPointCloud::TCreationOptions::loadFromConfigFile(
   MRPT_LOAD_CONFIG_VAR(k_correspondences_for_cov, uint64_t, c, s);
   MRPT_LOAD_CONFIG_VAR(max_plane_deviation_for_cov, double, c, s);
   MRPT_LOAD_CONFIG_VAR(plane_regularization_lambda, double, c, s);
+  MRPT_LOAD_CONFIG_VAR(joint_pair_direction, bool, c, s);
+  MRPT_LOAD_CONFIG_VAR(new_surface_path, double, c, s);
   MRPT_LOAD_CONFIG_VAR(min_correspondences_for_cov, uint64_t, c, s);
   MRPT_LOAD_CONFIG_VAR(max_distance_for_cov, double, c, s);
   MRPT_LOAD_CONFIG_VAR(min_neighbors_to_cache_cov, uint64_t, c, s);
@@ -1893,6 +2097,8 @@ void IncrementalPointCloud::TCreationOptions::dumpToTextStream(std::ostream& out
   LOADABLEOPTS_DUMP_VAR(k_correspondences_for_cov, int);
   LOADABLEOPTS_DUMP_VAR(max_plane_deviation_for_cov, double);
   LOADABLEOPTS_DUMP_VAR(plane_regularization_lambda, double);
+  LOADABLEOPTS_DUMP_VAR(joint_pair_direction, bool);
+  LOADABLEOPTS_DUMP_VAR(new_surface_path, double);
   LOADABLEOPTS_DUMP_VAR(min_correspondences_for_cov, int);
   LOADABLEOPTS_DUMP_VAR(max_distance_for_cov, double);
   LOADABLEOPTS_DUMP_VAR(min_neighbors_to_cache_cov, int);
@@ -1905,7 +2111,7 @@ void IncrementalPointCloud::TCreationOptions::dumpToTextStream(std::ostream& out
 void IncrementalPointCloud::TCreationOptions::writeToStream(
     mrpt::serialization::CArchive& out) const
 {
-  const int8_t version = 6;
+  const int8_t version = 7;
   out << version;
   out << remove_points_farther_than << async_rebuild << alpha_balance << alpha_deleted
       << reserve_points << k_correspondences_for_cov << min_correspondences_for_cov
@@ -1917,6 +2123,7 @@ void IncrementalPointCloud::TCreationOptions::writeToStream(
       << max_view_angle_deg;  // v4
   out << min_distance_between_points;  // v5
   out << static_cast<uint8_t>(index_type) << index_voxel_size;  // v6
+  out << joint_pair_direction << new_surface_path;  // v7
 }
 
 void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization::CArchive& in)
@@ -1936,6 +2143,7 @@ void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization
     case 4:
     case 5:
     case 6:
+    case 7:
     {
       in >> remove_points_farther_than >> async_rebuild >> alpha_balance >> alpha_deleted >>
           reserve_points >> k_correspondences_for_cov >> min_correspondences_for_cov >>
@@ -1982,6 +2190,10 @@ void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization
             mrpt::format("Invalid index_type value in stream: %u", static_cast<unsigned>(type)));
         index_type = static_cast<PointIndexType>(type);
         in >> index_voxel_size;
+      }
+      if (version >= 7)
+      {
+        in >> joint_pair_direction >> new_surface_path;
       }
     }
     break;
