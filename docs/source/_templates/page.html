@@ -35,4 +35,27 @@ src="https://c.statcounter.com/12020493/0/beb9daad/1/"
 alt="Web Analytics"
 referrerPolicy="no-referrer-when-downgrade"></a></div></noscript>
 <!-- End of Statcounter Code -->
+<!-- Matomo, without cookies. The site number is shared with app.mola-slam.org,
+to follow a visit across both. Local builds are not counted. -->
+<script>
+if (location.hostname === 'docs.mola-slam.org') {
+  var _paq = window._paq = window._paq || [];
+  _paq.push(['disableCookies']);
+  _paq.push(['setDomains', ['docs.mola-slam.org', 'app.mola-slam.org']]);
+  _paq.push(['trackPageView']);
+  _paq.push(['enableLinkTracking']);
+  _paq.push(['setTrackerUrl', 'https://stats.mola-slam.org/matomo.php']);
+  _paq.push(['setSiteId', '1']);
+  var matomo = document.createElement('script');
+  matomo.src = 'https://stats.mola-slam.org/matomo.js';
+  matomo.async = true;
+  document.head.appendChild(matomo);
+}
+</script>
+<!-- End of Matomo -->
+{% endblock %}
+
+{% block footer %}
+{{ super() }}
+<div class="bottom-of-page"><a class="muted-link" href="{{ pathto('privacy') }}">Privacy</a></div>
 {% endblock %}
