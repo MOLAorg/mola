@@ -41,22 +41,28 @@ inline Eigen::Vector3f discNormal(const Eigen::Matrix3f& disc)
  *  This runs once per pair and ICP iteration, hence no eigen-decomposition: the
  *  adjugate has the same eigenvectors, that one with the largest eigenvalue, so
  *  its powers tend to it. If the two smallest eigenvalues are almost equal, any
- *  direction in their plane is as good, and a mixture of both comes out. */
-inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& matrix)
+ *  direction in their plane is as good, and a mixture of both comes out.
+ *
+ *  All the matrices are symmetric, so only six elements of each are computed. */
+inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& m)
 {
   // The adjugate of the matrix of a perfect line is zero. Adding a multiple of the
   // identity avoids it, and does not change any eigenvector:
   constexpr double MIN_RATIO = 1e-6;
-  Eigen::Matrix3d  m         = matrix;
-  m.diagonal().array() += MIN_RATIO * matrix.trace();
+  const double     extra     = MIN_RATIO * m.trace();
+  const double     mxx       = m(0, 0) + extra;
+  const double     myy       = m(1, 1) + extra;
+  const double     mzz       = m(2, 2) + extra;
 
-  // The columns of the adjugate of a symmetric matrix:
-  Eigen::Matrix3d a;
-  a.col(0) = m.col(1).cross(m.col(2));
-  a.col(1) = m.col(2).cross(m.col(0));
-  a.col(2) = m.col(0).cross(m.col(1));
+  // Its adjugate:
+  double xx = myy * mzz - m(1, 2) * m(1, 2);
+  double xy = m(0, 2) * m(1, 2) - m(0, 1) * mzz;
+  double xz = m(0, 1) * m(1, 2) - m(0, 2) * myy;
+  double yy = mxx * mzz - m(0, 2) * m(0, 2);
+  double yz = m(0, 1) * m(0, 2) - mxx * m(1, 2);
+  double zz = mxx * myy - m(0, 1) * m(0, 1);
 
-  double trace = a.trace();
+  double trace = xx + yy + zz;
   if (!(trace > 0))
   {
     return Eigen::Vector3d::UnitZ();  // no direction at all: a point
@@ -68,18 +74,38 @@ inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& matrix)
   constexpr double ONLY_ONE_LEFT = 1.0 - 1e-3;
   for (int i = 0; i < MAX_STEPS; i++)
   {
-    a *= 1.0 / trace;
-    a     = (a * a).eval();
-    trace = a.trace();
+    const double f = 1.0 / trace;
+
+    const double nxx = f * xx;
+    const double nxy = f * xy;
+    const double nxz = f * xz;
+    const double nyy = f * yy;
+    const double nyz = f * yz;
+    const double nzz = f * zz;
+
+    xx    = nxx * nxx + nxy * nxy + nxz * nxz;
+    xy    = nxx * nxy + nxy * nyy + nxz * nyz;
+    xz    = nxx * nxz + nxy * nyz + nxz * nzz;
+    yy    = nxy * nxy + nyy * nyy + nyz * nyz;
+    yz    = nxy * nxz + nyy * nyz + nyz * nzz;
+    zz    = nxz * nxz + nyz * nyz + nzz * nzz;
+    trace = xx + yy + zz;
     if (trace > ONLY_ONE_LEFT)
     {
       break;
     }
   }
 
-  Eigen::Index k = 0;
-  a.diagonal().maxCoeff(&k);
-  return a.col(k).normalized();
+  // All the columns are along it: the longest one.
+  if (xx >= yy && xx >= zz)
+  {
+    return Eigen::Vector3d(xx, xy, xz).normalized();
+  }
+  if (yy >= zz)
+  {
+    return Eigen::Vector3d(xy, yy, yz).normalized();
+  }
+  return Eigen::Vector3d(xz, yz, zz).normalized();
 }
 
 /** Information matrix of a pair of discs, `(C1 + C2)^-1`, turned by the shortest
