@@ -465,13 +465,15 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      *
      *  Only the direction changes: the pair keeps the eigenvalues of its
      *  information matrix. It needs plane regularization, with a
-     *  `plane_regularization_lambda` between 0 and 1, and this option enabled in
-     *  both maps. A pair with a point without a plane is as in GICP.
+     *  `plane_regularization_lambda` between 0 and 1, the same in both maps, and
+     *  this option enabled in both. Otherwise, or if any of the points has no
+     *  plane, the pair is as in GICP.
      */
     bool joint_pair_direction = true;
 
     /** Path [m] that the sensor must travel, since a surface was first seen, for
-     *  its points to count as any other in `nn_search_cov2cov()`; 0 disables it.
+     *  its points to count as any other in `nn_search_cov2cov()`; 0 (default)
+     *  disables it.
      *
      *  A surface that has just appeared was placed in the map with the last
      *  poses, so pairing with it says that the sensor does not move with respect
@@ -481,11 +483,18 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      *  share, up to a full one if there is nothing else.
      *
      *  A map point is new if it was inserted less than this path ago, and there
-     *  is no older one within this same distance of the query point. The default
-     *  is about twice the width of the usual robust kernel for a pair of planes.
-     *  The points of a map that was loaded or copied are never new.
+     *  is no older one within this same distance of the query point. A good value
+     *  is twice the width of the robust kernel for a pair of planes, 0.22 m with
+     *  the usual ones. Points of unknown age are never new: those of a map that
+     *  was loaded or copied, and those inserted before any observation with a
+     *  robot pose.
+     *
+     *  @note The negligible weight makes the covariance of these pairs very large.
+     *  A registration covariance that adds up those of its pairs, as the `Censi3D`
+     *  method of mp2p_icp does, needs an upper bound for them: its
+     *  `max_pair_sigma` parameter.
      */
-    double new_surface_path = 0.22;
+    double new_surface_path = 0;
 
     /** Master switch of the view-direction filter: `false` disables it,
      *  whatever `view_direction_filter` says. Same option as in
@@ -620,6 +629,9 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
   /// Path [m] traveled by the sensor when each point was inserted, see new_surface_path.
   mutable std::vector<float> insertion_path_;
 
+  /// Whether some of those points may be of unknown age.
+  mutable bool has_points_of_unknown_age_ = false;
+
   /// Path [m] traveled by the sensor up to the last insertion, and where it was.
   double                              path_ = 0;
   std::optional<mrpt::math::TPoint3D> last_insertion_position_;
@@ -707,6 +719,9 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
 
   /// Whether the directions of the pairs come from both sides, see joint_pair_direction.
   [[nodiscard]] bool usesJointDirection() const;
+
+  /// For insertion_path_, of the points inserted now.
+  [[nodiscard]] float currentInsertionPath() const;
 
   /** Lowers the weight of the pairs from `firstPairing` on whose map point
    *  belongs to a new surface, see new_surface_path. */

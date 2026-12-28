@@ -2129,6 +2129,14 @@ class IncrementalPointCloud(mrpt.maps.CGenericPointsMap):
         def index_voxel_size(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
             ...
         @property
+        def joint_pair_direction(self) -> bool:
+            """
+            Take the direction of a cov-to-cov pair from the neighbors of both points together.
+            """
+        @joint_pair_direction.setter
+        def joint_pair_direction(self, arg0: bool) -> None:
+            ...
+        @property
         def k_correspondences_for_cov(self) -> int:
             """
             Number of neighbors to estimate each point covariance.
@@ -2183,6 +2191,14 @@ class IncrementalPointCloud(mrpt.maps.CGenericPointsMap):
             """
         @min_neighbors_to_cache_cov.setter
         def min_neighbors_to_cache_cov(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def new_surface_path(self) -> float:
+            """
+            Path [m] until a surface that has just appeared counts as any other in the cov-to-cov pairs (0: at once).
+            """
+        @new_surface_path.setter
+        def new_surface_path(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
             ...
         @property
         def plane_regularization_lambda(self) -> float:

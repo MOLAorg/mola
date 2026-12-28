@@ -19,6 +19,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <algorithm>
 #include <cmath>
 
 namespace mola::internal
@@ -41,25 +42,39 @@ inline Eigen::Vector3f discNormal(const Eigen::Matrix3f& disc)
  *  adjugate has the same eigenvectors, that one with the largest eigenvalue, so
  *  its powers tend to it. If the two smallest eigenvalues are almost equal, any
  *  direction in their plane is as good, and a mixture of both comes out. */
-inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& m)
+inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& matrix)
 {
+  // The adjugate of the matrix of a perfect line is zero. Adding a multiple of the
+  // identity avoids it, and does not change any eigenvector:
+  constexpr double MIN_RATIO = 1e-6;
+  Eigen::Matrix3d  m         = matrix;
+  m.diagonal().array() += MIN_RATIO * matrix.trace();
+
   // The columns of the adjugate of a symmetric matrix:
   Eigen::Matrix3d a;
   a.col(0) = m.col(1).cross(m.col(2));
   a.col(1) = m.col(2).cross(m.col(0));
   a.col(2) = m.col(0).cross(m.col(1));
 
-  // Each step squares the ratio between eigenvalues:
-  constexpr int STEPS = 5;
-  for (int i = 0; i < STEPS; i++)
+  double trace = a.trace();
+  if (!(trace > 0))
   {
-    const double trace = a.trace();
-    if (!(trace > 0))
+    return Eigen::Vector3d::UnitZ();  // no direction at all: a point
+  }
+
+  // Each step squares the ratio between eigenvalues. With only one left, the trace
+  // of the square of a matrix with unit trace is one:
+  constexpr int    MAX_STEPS     = 5;
+  constexpr double ONLY_ONE_LEFT = 1.0 - 1e-3;
+  for (int i = 0; i < MAX_STEPS; i++)
+  {
+    a *= 1.0 / trace;
+    a     = (a * a).eval();
+    trace = a.trace();
+    if (trace > ONLY_ONE_LEFT)
     {
-      return Eigen::Vector3d::UnitZ();  // no direction at all: a line, or a point
+      break;
     }
-    a /= trace;
-    a = (a * a).eval();
   }
 
   Eigen::Index k = 0;
@@ -76,15 +91,16 @@ inline Eigen::Matrix3d turnedDiscPairInformation(
     const Eigen::Vector3d& n1, const Eigen::Vector3d& n2, const Eigen::Vector3d& n, double lambda)
 {
   // The sign of a normal is arbitrary: take both, and n, to the same side.
-  const double          cosine    = n1.dot(n2);
+  const double          cosine    = std::clamp(n1.dot(n2), -1.0, 1.0);
   const Eigen::Vector3d n2s       = cosine < 0 ? Eigen::Vector3d(-n2) : n2;
   const Eigen::Vector3d strongest = (n1 + n2s).normalized();
   const Eigen::Vector3d ns        = strongest.dot(n) < 0 ? Eigen::Vector3d(-n) : n;
 
   // Eigenvalues of (C1 + C2)^-1: along the bisector of both normals, along the
   // other bisector, and 1/2 along the common line.
+  // (this form of the first one keeps lambda even if it is below the epsilon)
   const double     k         = 1.0 - lambda;
-  const double     infoFirst = 1.0 / (2.0 - k * (1.0 + std::abs(cosine)));
+  const double     infoFirst = 1.0 / (2.0 * lambda + k * (1.0 - std::abs(cosine)));
   const double     infoOther = 1.0 / (2.0 - k * (1.0 - std::abs(cosine)));
   constexpr double INFO_LINE = 0.5;
 

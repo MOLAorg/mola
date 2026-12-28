@@ -81,6 +81,13 @@ void init_incremental_point_cloud(py::module_& m)
           "plane_regularization_lambda", &Cr::plane_regularization_lambda,
           "Variance along the normal of the regularized covariances (<=0: no regularization).")
       .def_readwrite(
+          "joint_pair_direction", &Cr::joint_pair_direction,
+          "Take the direction of a cov-to-cov pair from the neighbors of both points together.")
+      .def_readwrite(
+          "new_surface_path", &Cr::new_surface_path,
+          "Path [m] until a surface that has just appeared counts as any other in the cov-to-cov "
+          "pairs (0: at once).")
+      .def_readwrite(
           "use_view_direction_filter", &Cr::use_view_direction_filter,
           "Master switch of the view-direction filter of cov-to-cov pairs.")
       .def_readwrite(

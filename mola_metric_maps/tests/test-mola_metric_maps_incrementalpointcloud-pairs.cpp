@@ -34,6 +34,8 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "../src/IncrementalKDTree.h"
@@ -47,7 +49,8 @@ using mrpt::poses::CPose3D;
 
 mrpt::random::CRandomGenerator rng;
 
-constexpr double LAMBDA = 1e-3;
+constexpr double LAMBDA           = 1e-3;
+constexpr double NEW_SURFACE_PATH = 0.22;
 
 Eigen::Vector3d randomUnitVector()
 {
@@ -86,6 +89,15 @@ void test_smallest_axis_and_disc_normal()
 
     const Eigen::Matrix3f disc = mola::internal::shapePointCovariance(m, LAMBDA).cast<float>();
     ASSERT_LT_(angleBetween(mola::internal::discNormal(disc).cast<double>(), n), 0.01);
+  }
+
+  // A perfect line: any direction orthogonal to it, never its own.
+  for (int i = 0; i < 100; i++)
+  {
+    const Eigen::Vector3d line = i < 3 ? Eigen::Vector3d::Unit(i).eval() : randomUnitVector();
+    const Eigen::Vector3d axis = mola::internal::smallestAxis(1000.0 * line * line.transpose());
+    ASSERT_NEAR_(axis.norm(), 1.0, 1e-9);
+    ASSERT_NEAR_(axis.dot(line), 0.0, 1e-3);
   }
 
   // Without any direction, still a unit vector:
@@ -135,6 +147,17 @@ void test_turned_information()
   }
 }
 
+// As shapePointCovariance(), it must work with a lambda below the double epsilon:
+void test_turned_information_tiny_lambda()
+{
+  constexpr double      TINY = 1e-20;
+  const Eigen::Vector3d n    = Eigen::Vector3d::UnitZ();
+  const auto            info = mola::internal::turnedDiscPairInformation(n, n, n, TINY);
+  ASSERT_(info.allFinite());
+  ASSERT_NEAR_(info(2, 2) * 2.0 * TINY, 1.0, 1e-6);
+  ASSERT_NEAR_(info(0, 0), 0.5, 1e-9);
+}
+
 // -------------------------------------------------------------------------
 mp2p_icp::MatchedPointWithCovList pairsOf(
     const IncrementalPointCloud& global, const IncrementalPointCloud& local, const CPose3D& pose)
@@ -145,19 +168,23 @@ mp2p_icp::MatchedPointWithCovList pairsOf(
   return out;
 }
 
-/// A square patch of a horizontal plane through the origin, tilted about y.
+/// A square patch of a horizontal plane through the origin, tilted about y. Its points are
+/// not in a perfect grid, or many neighbors would be at the same distance.
 void insertPatch(IncrementalPointCloud& map, double tiltDeg, double noise)
 {
   constexpr int    HALF_SIDE = 15;
   constexpr double SPACING   = 0.1;
+  constexpr double JITTER    = 0.03;
 
   const auto tilt = CPose3D::FromXYZYawPitchRoll(0, 0, 0, 0, mrpt::DEG2RAD(tiltDeg), 0);
   for (int ix = -HALF_SIDE; ix <= HALF_SIDE; ix++)
   {
     for (int iy = -HALF_SIDE; iy <= HALF_SIDE; iy++)
     {
-      const auto p = tilt.composePoint(
-          mrpt::math::TPoint3D(ix * SPACING, iy * SPACING, rng.drawGaussian1D(0, noise)));
+      const double jitterX = rng.drawUniform(-JITTER, JITTER);
+      const double jitterY = rng.drawUniform(-JITTER, JITTER);
+      const auto   p       = tilt.composePoint(mrpt::math::TPoint3D(
+                  ix * SPACING + jitterX, iy * SPACING + jitterY, rng.drawGaussian1D(0, noise)));
       map.insertPoint(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
     }
   }
@@ -228,12 +255,120 @@ void test_joint_direction()
   enableIn(local, true);
   assertAsGICP();
 
+  // And the same regularization in both:
+  const auto setLambda = [](IncrementalPointCloud& map, double lambda)
+  {
+    auto opts                        = map.creationOptions;
+    opts.plane_regularization_lambda = lambda;
+    map.trySetCreationOptions(opts);
+  };
+  setLambda(local, 0.1);
+  const auto others = pairsOf(global, local, CPose3D::Identity());
+  enableIn(global, true);
+  const auto othersEnabled = pairsOf(global, local, CPose3D::Identity());
+  for (size_t i = 0; i < others.size(); i++)
+  {
+    ASSERT_(others[i].cov_inv == othersEnabled[i].cov_inv);
+  }
+  setLambda(local, LAMBDA);
+
   // Enabled again, with the maps already in use:
   enableIn(global, true);
   const auto again = pairsOf(global, local, CPose3D::Identity());
   for (size_t i = 0; i < again.size(); i++)
   {
     ASSERT_(again[i].cov_inv == joint[i].cov_inv);
+  }
+}
+
+/// The nearest points of a map to one of them, itself included, by going through all.
+Eigen::Matrix3Xd neighborsOf(const IncrementalPointCloud& map, const Eigen::Vector3d& p)
+{
+  const auto& xs = map.getPointsBufferRef_x();
+  const auto& ys = map.getPointsBufferRef_y();
+  const auto& zs = map.getPointsBufferRef_z();
+
+  std::vector<std::pair<double, Eigen::Vector3d>> all;
+  for (size_t i = 0; i < xs.size(); i++)
+  {
+    const Eigen::Vector3d q(xs[i], ys[i], zs[i]);
+    all.emplace_back((q - p).norm(), q);
+  }
+  std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+  const size_t n = map.creationOptions.k_correspondences_for_cov;
+  ASSERT_LT_(all.at(n - 1).first, map.creationOptions.max_distance_for_cov);
+  Eigen::Matrix3Xd out(3, n);
+  for (size_t i = 0; i < n; i++)
+  {
+    out.col(static_cast<Eigen::Index>(i)) = all[i].second;
+  }
+  return out;
+}
+
+/// Their covariance over the variance of their noise.
+Eigen::Matrix3d spreadOf(const Eigen::Matrix3Xd& points)
+{
+  const Eigen::Matrix3Xd d   = points.colwise() - points.rowwise().mean();
+  const Eigen::Matrix3d  cov = d * d.transpose() / points.cols();
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(cov);
+  return cov / (es.eigenvalues()[0] + LAMBDA * es.eigenvalues()[2]);
+}
+
+// Each pair, against the fit to the neighbors of both sides found by brute force, for scans
+// in any pose:
+void test_joint_direction_against_brute_force()
+{
+  for (int i = 0; i < 10; i++)
+  {
+    IncrementalPointCloud global;
+    insertPatch(global, 0, 0.01);
+    IncrementalPointCloud patch;
+    insertPatch(patch, 5.0, 0.02);
+
+    // The scan has the same points, seen from another pose:
+    const auto pose = CPose3D::FromXYZYawPitchRoll(
+        rng.drawUniform(-5.0, 5.0), rng.drawUniform(-5.0, 5.0), rng.drawUniform(-5.0, 5.0),
+        rng.drawUniform(-3.0, 3.0), rng.drawUniform(-1.5, 1.5), rng.drawUniform(-3.0, 3.0));
+    IncrementalPointCloud local;
+    for (size_t k = 0; k < patch.size(); k++)
+    {
+      float x = 0;
+      float y = 0;
+      float z = 0;
+      patch.getPointFast(k, x, y, z);
+      const auto p = pose.inverseComposePoint(mrpt::math::TPoint3D(x, y, z));
+      local.insertPoint(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+    }
+
+    const auto            pairs = pairsOf(global, local, pose);
+    const Eigen::Matrix3d R     = pose.getRotationMatrix().asEigen();
+    ASSERT_GT_(pairs.size(), 500U);
+    for (size_t k = 0; k < pairs.size(); k += 50)
+    {
+      const auto&           p = pairs[k];
+      const Eigen::Vector3d g(p.global.x, p.global.y, p.global.z);
+      const Eigen::Vector3d l(p.local.x, p.local.y, p.local.z);
+
+      const Eigen::Matrix3d both =
+          spreadOf(neighborsOf(global, g)) + R * spreadOf(neighborsOf(local, l)) * R.transpose();
+      const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> fit(both);
+      const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> info(p.cov_inv.asEigen().cast<double>());
+      ASSERT_LT_(angleBetween(info.eigenvectors().col(2), fit.eigenvectors().col(0)), 0.2);
+    }
+
+    // The information does not depend on the frame of the scan. A few pairs may change, if
+    // rounding makes another point the last one of the neighbors:
+    const auto reference = pairsOf(global, patch, CPose3D::Identity());
+    ASSERT_EQUAL_(reference.size(), pairs.size());
+    size_t different = 0;
+    for (size_t k = 0; k < pairs.size(); k++)
+    {
+      ASSERT_EQUAL_(reference[k].local_idx, pairs[k].local_idx);
+      const float difference = (reference[k].cov_inv - pairs[k].cov_inv).norm();
+      different += difference > 0.001f * reference[k].cov_inv.norm() ? 1 : 0;
+    }
+    ASSERT_LT_(different, pairs.size() / 100);
   }
 }
 
@@ -303,6 +438,8 @@ void addWall(mrpt::maps::CPointsMap& pts, const Wall& w, const CPose3D& sensor)
 /// What a sensor in the given pose sees of some walls goes into the map.
 void observe(IncrementalPointCloud& map, const std::vector<Wall>& walls, const CPose3D& sensor)
 {
+  map.creationOptions.new_surface_path = NEW_SURFACE_PATH;
+
   auto obs        = mrpt::obs::CObservationPointCloud::Create();
   obs->pointcloud = mrpt::maps::CSimplePointsMap::Create();
   for (const auto& w : walls)
@@ -313,22 +450,25 @@ void observe(IncrementalPointCloud& map, const std::vector<Wall>& walls, const C
 }
 
 /// The weight of the pairs of each wall, with respect to those of the same map
-/// without this feature. All the pairs of a wall must have the same one.
+/// without this feature. All the pairs of a wall must have the same one. The scan is paired
+/// from another pose if there is an error in it.
 std::vector<double> weightsOfWalls(
-    IncrementalPointCloud& map, const std::vector<Wall>& walls, const CPose3D& sensor)
+    IncrementalPointCloud& map, const std::vector<Wall>& walls, const CPose3D& sensor,
+    const CPose3D& poseError = CPose3D::Identity())
 {
+  const CPose3D pose = sensor + poseError;
+
   IncrementalPointCloud scan;
   for (const auto& w : walls)
   {
     addWall(scan, w, sensor);
   }
 
-  const double path = map.creationOptions.new_surface_path;
-  const auto   with = pairsOf(map, scan, sensor);
+  const auto with = pairsOf(map, scan, pose);
 
   map.creationOptions.new_surface_path = 0;
-  const auto without                   = pairsOf(map, scan, sensor);
-  map.creationOptions.new_surface_path = path;
+  const auto without                   = pairsOf(map, scan, pose);
+  map.creationOptions.new_surface_path = NEW_SURFACE_PATH;
 
   ASSERT_EQUAL_(with.size(), scan.size());
   ASSERT_EQUAL_(without.size(), scan.size());
@@ -379,6 +519,7 @@ void test_new_surfaces(mola::PointIndexType type)
     auto w = weightsOfWalls(map, {known, small}, sensorAt(1.0));
     ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
     ASSERT_LT_(w[1], NEGLIGIBLE);
+    ASSERT_GT_(w[1], 0.0);  // the solver needs a positive definite matrix
 
     // Until the sensor has moved away enough, also without more insertions:
     w = weightsOfWalls(map, {known, small}, sensorAt(1.2));
@@ -405,6 +546,54 @@ void test_new_surfaces(mola::PointIndexType type)
     ASSERT_NEAR_(w[1], 1.0 - 40.0 / 100.0, TOLERANCE);
   }
 
+  // A new wall in front of a known one is new only if they are farther apart than the
+  // path, measured from the points of the scan:
+  for (const auto& [distance, shift, isNew] :
+       {std::make_tuple(0.15, 0.0, false), std::make_tuple(0.30, 0.0, true),
+        std::make_tuple(0.20, 0.0, false), std::make_tuple(0.20, -0.04, true)})
+  {
+    const Wall inFront{known.y - distance, 10};
+    const Wall other{-5.0, 40};
+
+    IncrementalPointCloud map;
+    setIndex(map, type);
+    observe(map, {known, other}, sensorAt(0));
+    observe(map, {inFront}, sensorAt(1.0));
+
+    const auto w =
+        weightsOfWalls(map, {other, inFront}, sensorAt(1.0), CPose3D::FromTranslation(0, shift, 0));
+    ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
+    if (isNew)
+    {
+      ASSERT_LT_(w[1], NEGLIGIBLE);
+    }
+    else
+    {
+      ASSERT_NEAR_(w[1], 1.0, TOLERANCE);
+    }
+  }
+
+  // Each call only counts, and only changes, its own pairs:
+  {
+    IncrementalPointCloud map;
+    setIndex(map, type);
+    observe(map, {known}, sensorAt(0));
+    observe(map, {large}, sensorAt(1.0));
+    IncrementalPointCloud scan;
+    addWall(scan, known, sensorAt(1.0));
+    addWall(scan, large, sensorAt(1.0));
+
+    const auto                        once = pairsOf(map, scan, sensorAt(1.0));
+    mp2p_icp::MatchedPointWithCovList twice;
+    map.nn_search_cov2cov(scan, sensorAt(1.0), 0.5f, twice);
+    map.nn_search_cov2cov(scan, sensorAt(1.0), 0.5f, twice);
+    ASSERT_EQUAL_(twice.size(), 2 * once.size());
+    for (size_t i = 0; i < twice.size(); i++)
+    {
+      ASSERT_(twice[i].cov_inv == once[i % once.size()].cov_inv);
+    }
+  }
+
   // If all is new, as at the start, nothing changes:
   {
     IncrementalPointCloud map;
@@ -429,10 +618,18 @@ void test_age_of_points_is_kept()
     return map;
   };
 
-  // A change of the frame of the map does not change the age of its points:
+  // A change of the frame of the map does not change the age of its points, also with
+  // slots of removed points:
+  for (const bool freeSlots : {false, true})
   {
     const auto    map = createMap();
     const CPose3D T(10.0, -20.0, 0, 0, 0, 0);
+    if (freeSlots)
+    {
+      observe(*map, {Wall{40.0, 5}}, sensorAt(1.0));
+      map->keepOnlyPointsNear({0, 0, 0}, 20.0);
+      ASSERT_GT_(map->recyclableSlotCount(), 0U);
+    }
     map->changeCoordinatesReference(T);
 
     const Wall knownMoved{known.y - 20.0, known.columns, 10.0};
@@ -443,6 +640,60 @@ void test_age_of_points_is_kept()
     ASSERT_LT_(w[1], NEGLIGIBLE);
     w = weightsOfWalls(*map, {knownMoved, smallMoved}, T + sensorAt(1.25));
     ASSERT_NEAR_(w[1], 1.0, TOLERANCE);
+  }
+
+  // Through the base class, the map does not know where the sensor is in the new frame:
+  // its points do not get old for that.
+  {
+    const auto    map = createMap();
+    const CPose3D T(100.0, 0, 0, 0, 0, 0);
+    static_cast<mrpt::maps::CPointsMap&>(*map).changeCoordinatesReference(T);
+    const auto w = weightsOfWalls(
+        *map, {Wall{known.y, known.columns, 100.0}, Wall{small.y, small.columns, 100.0}},
+        T + sensorAt(1.0));
+    ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
+    ASSERT_LT_(w[1], NEGLIGIBLE);
+  }
+
+  // Points added without any pose of the sensor have no age, so they are never new:
+  {
+    IncrementalPointCloud map;
+    map.creationOptions.new_surface_path = NEW_SURFACE_PATH;
+    addWall(map, known, CPose3D::Identity());
+    ASSERT_EQUAL_(map.point_count(), known.size());
+    addWall(map, small, CPose3D::Identity());
+    const auto w = weightsOfWalls(map, {known, small}, sensorAt(0));
+    ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
+    ASSERT_NEAR_(w[1], 1.0, TOLERANCE);
+  }
+
+  // Nor does compacting it, with or without removed points, nor a change of its index:
+  for (const bool removePoints : {false, true})
+  {
+    const auto map  = createMap();
+    Wall       left = known;
+    if (removePoints)
+    {
+      // Only the last columns of the known wall stay, and the small one comes again,
+      // in other slots:
+      constexpr int REMOVED = 11;
+      left                  = {known.y, known.columns - REMOVED, 0.1 * REMOVED};
+      map->keepOnlyPointsNear({51.05f, 0, 0}, 50.0);
+      observe(*map, {small}, sensorAt(1.0));
+    }
+    ASSERT_EQUAL_(map->point_count(), left.size() + small.size());
+
+    const auto check = [&]()
+    {
+      const auto w = weightsOfWalls(*map, {left, small}, sensorAt(1.0));
+      ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
+      ASSERT_LT_(w[1], NEGLIGIBLE);
+    };
+    check();
+    map->compact();
+    check();
+    setIndex(*map, mola::PointIndexType::KDTree);
+    check();
   }
 
   // The points of a map that is loaded, or copied, are never new:
@@ -469,6 +720,35 @@ void test_age_of_points_is_kept()
       ASSERT_NEAR_(w[1], 1.0, TOLERANCE);
       ASSERT_LT_(w[2], NEGLIGIBLE);
     }
+  }
+
+  // The pose of the last insertion is forgotten if the contents are cleared or replaced, so
+  // what is added later without a pose has no age either:
+  for (const bool copyAnother : {false, true})
+  {
+    constexpr double FAR = 100.0;
+    const Wall       first{5.0, 40, FAR};
+    const Wall       second{-5.0, 10, FAR};
+
+    IncrementalPointCloud map;
+    observe(map, {first}, sensorAt(FAR));
+
+    IncrementalPointCloud other;
+    addWall(other, first, CPose3D::Identity());
+    if (copyAnother)
+    {
+      map = other;
+    }
+    else
+    {
+      map.clear();
+      map.insertAnotherMap(&other, CPose3D::Identity());
+      ASSERT_EQUAL_(map.point_count(), first.size());
+    }
+    addWall(map, second, CPose3D::Identity());
+    const auto w = weightsOfWalls(map, {first, second}, sensorAt(FAR));
+    ASSERT_NEAR_(w[0], 1.0, TOLERANCE);
+    ASSERT_NEAR_(w[1], 1.0, TOLERANCE);
   }
 
   // A point that takes the place of a removed one in memory has its own age:
@@ -588,7 +868,9 @@ int main()
 
     test_smallest_axis_and_disc_normal();
     test_turned_information();
+    test_turned_information_tiny_lambda();
     test_joint_direction();
+    test_joint_direction_against_brute_force();
     test_joint_direction_without_planes();
     test_new_surfaces(mola::PointIndexType::VoxelHash);
     test_new_surfaces(mola::PointIndexType::KDTree);

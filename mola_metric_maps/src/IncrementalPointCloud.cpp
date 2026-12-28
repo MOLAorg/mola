@@ -76,8 +76,8 @@ constexpr std::size_t MAX_COORDINATE_PROBES = 8;
 /// Equality that also holds for the NaNs marking blanked (free) storage slots.
 bool sameCoordinate(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
 
-/// Path of insertion of the points that are never of a new surface.
-constexpr float NEVER_NEW = -std::numeric_limits<float>::infinity();
+/// Path at the insertion of the points of unknown age, never of a new surface.
+constexpr float UNKNOWN_AGE = -std::numeric_limits<float>::infinity();
 
 Eigen::Vector3f toEigen(const std::array<float, 3>& v) { return {v[0], v[1], v[2]}; }
 
@@ -286,7 +286,8 @@ void IncrementalPointCloud::createEmptyIndex()
   cov_.assign(n, mrpt::math::CMatrixFloat33());
   cov_valid_.assign(n, COV_NONE);
   provisional_cov_slots_.clear();
-  insertion_path_.assign(n, NEVER_NEW);
+  insertion_path_.assign(n, UNKNOWN_AGE);
+  has_points_of_unknown_age_ = n != 0;
 
   if (creationOptions.reserve_points != 0)
   {
@@ -332,7 +333,7 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
 
   // The slots do not change, so their points keep their age:
   std::vector<float> insertionPath = std::move(insertion_path_);
-  insertionPath.resize(n, static_cast<float>(path_));
+  insertionPath.resize(n, currentInsertionPath());
 
   // Slots appended after the last indexing are not in the tree yet, but live:
   const std::size_t appended = n > indexed_up_to_ ? n - indexed_up_to_ : 0;
@@ -374,6 +375,11 @@ void IncrementalPointCloud::rebuildIndexInPlace() const
   indexed_up_to_ = n;
 
   refreshCoordinatesWatch();
+}
+
+float IncrementalPointCloud::currentInsertionPath() const
+{
+  return last_insertion_position_ ? static_cast<float>(path_) : UNKNOWN_AGE;
 }
 
 void IncrementalPointCloud::refreshCoordinatesWatch() const
@@ -524,10 +530,11 @@ void IncrementalPointCloud::ensureIndexUpToDate() const
   cov_.resize(n);
   cov_valid_.resize(n, COV_NONE);
   insertion_path_.resize(n);
+  has_points_of_unknown_age_ = has_points_of_unknown_age_ || !last_insertion_position_;
   for (std::size_t i = indexed_up_to_; i < n; i++)
   {
     cov_valid_[i]      = COV_NONE;
-    insertion_path_[i] = static_cast<float>(path_);
+    insertion_path_[i] = currentInsertionPath();
   }
 
   refreshPointBuffers();
@@ -574,7 +581,8 @@ void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppend
 
   cov_.resize(n);
   cov_valid_.resize(n, COV_NONE);
-  insertion_path_.resize(n, static_cast<float>(path_));
+  insertion_path_.resize(n, currentInsertionPath());
+  has_points_of_unknown_age_ = has_points_of_unknown_age_ || !last_insertion_position_;
 
   refreshPointBuffers();
 
@@ -589,7 +597,7 @@ void IncrementalPointCloud::indexAppendedPointsRecycling(std::size_t firstAppend
 
     relocatePoint(n - 1 - moved, slot);
     cov_valid_[slot]      = COV_NONE;
-    insertion_path_[slot] = static_cast<float>(path_);
+    insertion_path_[slot] = currentInsertionPath();
     index_->addPoint(slot);
 
     moved++;
@@ -929,6 +937,7 @@ void IncrementalPointCloud::internal_clear()
   m_uint32_fields.clear();
 
   cachedPoints_.reset();
+  last_insertion_position_.reset();
 
   resetIndex();
 
@@ -963,6 +972,18 @@ void IncrementalPointCloud::compact()
   auto lck = mrpt::lockHelper(mtx_);
   ensureIndexUpToDate();
 
+  // In the order that the live points will have, see liveCompactedCopy():
+  std::vector<uint32_t> liveSlots;
+  index_->snapshotLiveIndices(liveSlots);
+  std::sort(liveSlots.begin(), liveSlots.end());
+  std::vector<float> insertionPath;
+  insertionPath.reserve(liveSlots.size());
+  for (const uint32_t slot : liveSlots)
+  {
+    insertionPath.push_back(insertion_path_[slot]);
+  }
+  const auto lastPosition = last_insertion_position_;
+
   if (index_->size() != m_x.size())
   {
     // Copies points and all per-point fields back onto ourselves, dropping the
@@ -973,6 +994,10 @@ void IncrementalPointCloud::compact()
   }
 
   resetIndex();
+
+  // The points keep their age:
+  insertion_path_          = std::move(insertionPath);
+  last_insertion_position_ = lastPosition;
 }
 
 mrpt::maps::CGenericPointsMap::Ptr IncrementalPointCloud::liveCompactedCopy() const
@@ -1192,7 +1217,7 @@ void IncrementalPointCloud::computeCovariance(uint32_t slot) const
   // be worth freezing, see below.
   cov_[slot]       = mrpt::math::CMatrixFloat33::Identity();
   cov_valid_[slot] = COV_PROVISIONAL_NEW;
-  if (usesJointDirection())
+  if (slot < shape_.size())
   {
     shape_[slot] = {};
   }
@@ -1713,6 +1738,11 @@ void IncrementalPointCloud::weightPairsOfNewSurfaces(
   }
   const auto newestOld = static_cast<float>(path - creationOptions.new_surface_path);
   const auto radiusSqr = static_cast<float>(mrpt::square(creationOptions.new_surface_path));
+
+  if (newestOld < 0 && !has_points_of_unknown_age_)
+  {
+    return;  // all is new, as at the start: nothing to compare with
+  }
 
   std::vector<std::size_t> ofNewSurfaces;
   for (std::size_t i = firstPairing; i < pairings.size(); i++)
