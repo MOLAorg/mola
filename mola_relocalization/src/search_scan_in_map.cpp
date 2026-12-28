@@ -36,7 +36,8 @@ int steps_to_cover(double length, double step)
 {
   constexpr double MAX_STEPS = 30'000;
   const double     n         = std::ceil(length / step);
-  ASSERTMSG_(n <= MAX_STEPS, "The region to search is too large for the size of its steps");
+  ASSERTMSG_(
+      n >= 0 && n <= MAX_STEPS, "The region to search is too large for the size of its steps");
   return static_cast<int>(n);
 }
 
@@ -44,11 +45,11 @@ int steps_to_cover(double length, double step)
 class OccupancyGrid
 {
  public:
-  OccupancyGrid(
-      const mrpt::math::TPoint3D& center, double half_xy, double half_z, double voxel_size)
+  /// Sizes in voxels, to each side of the center
+  OccupancyGrid(const mrpt::math::TPoint3D& center, int half_xy, int half_z, double voxel_size)
       : inv_(1.0 / voxel_size),
-        n_(2 * steps_to_cover(half_xy, voxel_size) + 1),
-        nz_(2 * steps_to_cover(half_z, voxel_size) + 1),
+        n_(2 * half_xy + 1),
+        nz_(2 * half_z + 1),
         x0_(center.x - 0.5 * n_ * voxel_size),
         y0_(center.y - 0.5 * n_ * voxel_size),
         z0_(center.z - 0.5 * nz_ * voxel_size),
@@ -279,16 +280,19 @@ auto mola::search_scan_in_map(
   ASSERT_GE_(params.half_xy, 0);
   ASSERT_GE_(params.half_z, 0);
   ASSERT_GE_(params.half_yaw, 0);
+  ASSERT_GE_(params.max_range, 0);
+  ASSERT_GE_(params.max_height, 0);
   ASSERT_LE_(params.max_points, static_cast<size_t>(UINT16_MAX));  // the type of the counters
 
   const PoseGrid poses(params);
 
   // With room for all the points at all the poses, whose range is rounded up to whole steps:
-  const double  margin_xy = 2 * params.voxel_size;
-  const double  margin_z  = (PoseGrid::STEP_Z + 1) * params.voxel_size;
-  OccupancyGrid grid(
-      center.translation(), params.half_xy + params.max_range + margin_xy,
-      params.half_z + params.max_height + margin_z, params.voxel_size);
+  const double margin_xy = 2 * params.voxel_size;
+  const double margin_z  = (PoseGrid::STEP_Z + 1) * params.voxel_size;
+  const int    grid_xy =
+      steps_to_cover(params.half_xy + params.max_range + margin_xy, params.voxel_size);
+  const int grid_z =
+      steps_to_cover(params.half_z + params.max_height + margin_z, params.voxel_size);
 
   const auto points = points_to_match(scan, center, params);
   if (points.empty())
@@ -296,6 +300,7 @@ auto mola::search_scan_in_map(
     return {};
   }
 
+  OccupancyGrid grid(center.translation(), grid_xy, grid_z, params.voxel_size);
   for (const auto* layer : map)
   {
     ASSERT_(layer);
@@ -355,16 +360,18 @@ auto mola::search_scan_in_map(
       }
     }
     // With the same score, the closest to the center, first in position and then in yaw:
+    const auto yaw_distance = [&](const Cell& c)
+    { return std::abs(mrpt::math::wrapToPi(c.shift.yaw * params.yaw_step)); };
     std::stable_sort(
         cells.begin(), cells.end(),
-        [](const Cell& a, const Cell& b)
+        [&](const Cell& a, const Cell& b)
         {
           if (a.score != b.score)
           {
             return a.score > b.score;
           }
-          return std::make_pair(a.shift.squared_distance(), std::abs(a.shift.yaw)) <
-                 std::make_pair(b.shift.squared_distance(), std::abs(b.shift.yaw));
+          return std::make_pair(a.shift.squared_distance(), yaw_distance(a)) <
+                 std::make_pair(b.shift.squared_distance(), yaw_distance(b));
         });
 
     for (const auto& cell : cells)

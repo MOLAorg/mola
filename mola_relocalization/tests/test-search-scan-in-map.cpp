@@ -266,18 +266,34 @@ void test_too_many_voxels()
 {
   const auto map = make_room();
 
-  mola::ScanSearchParameters params;
-  params.voxel_size = 1e-9;
-  bool refused      = false;
-  try
+  const auto refused = [&](const mola::ScanSearchParameters& params)
   {
-    mola::search_scan_in_map({&map}, map, {0, 0, 0, 0, 0, 0}, params);
-  }
-  catch (const std::exception&)
+    try
+    {
+      mola::search_scan_in_map({&map}, map, {0, 0, 0, 0, 0, 0}, params);
+    }
+    catch (const std::exception&)
+    {
+      return true;
+    }
+    return false;
+  };
+  ASSERT_(!refused({}));
+
+  mola::ScanSearchParameters small_voxels;
+  small_voxels.voxel_size = 1e-9;
+  ASSERT_(refused(small_voxels));
+
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const double wrong : {-inf, -8.0, inf})
   {
-    refused = true;
+    mola::ScanSearchParameters range;
+    range.max_range = wrong;
+    ASSERT_(refused(range));
+    mola::ScanSearchParameters height;
+    height.max_height = wrong;
+    ASSERT_(refused(height));
   }
-  ASSERT_(refused);
 }
 
 void test_map_in_layers_and_invalid_points()
