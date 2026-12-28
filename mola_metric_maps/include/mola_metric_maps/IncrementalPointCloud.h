@@ -34,10 +34,12 @@
 #include <mrpt/math/CMatrixFixed.h>
 #include <mrpt/math/TPoint3D.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -394,7 +396,7 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      *  covariances, and what the index usually needs for them), so that these
      *  buffers are not copied to grow in the middle of an insertion. Better too
      *  large than too small: the memory is only taken as it is used, so until
-     *  then it costs just address space, some 80 bytes per point with the usual
+     *  then it costs just address space, some 120 bytes per point with the usual
      *  fields of a LiDAR, and the time of an insertion does not depend on it.
      *  Recommended together with `async_rebuild`, since the background worker
      *  reads the coordinate buffers.
@@ -453,6 +455,37 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      *  squared metric units. Same semantics as the option of the same name on
      *  KeyframePointCloudMap. */
     double plane_regularization_lambda = 1e-3;
+
+    /** How the direction of a cov-to-cov pair, the one along which it holds the
+     *  pose, is chosen. If `true`, it is the normal of the plane that best fits
+     *  the neighbors of both points together, each side counting as much as its
+     *  own flatness allows. If `false`, it comes from the sum of the covariances
+     *  of both points, as in GICP: halfway between their normals, even if one of
+     *  them is much worse known than the other.
+     *
+     *  Only the direction changes: the pair keeps the eigenvalues of its
+     *  information matrix. It needs plane regularization, with a
+     *  `plane_regularization_lambda` between 0 and 1, and this option enabled in
+     *  both maps. A pair with a point without a plane is as in GICP.
+     */
+    bool joint_pair_direction = true;
+
+    /** Path [m] that the sensor must travel, since a surface was first seen, for
+     *  its points to count as any other in `nn_search_cov2cov()`; 0 disables it.
+     *
+     *  A surface that has just appeared was placed in the map with the last
+     *  poses, so pairing with it says that the sensor does not move with respect
+     *  to them. This also holds for what moves along with the sensor, such as a
+     *  person walking next to it. If such pairs are fewer than the others, they
+     *  are given a negligible weight. Otherwise their weight grows with their
+     *  share, up to a full one if there is nothing else.
+     *
+     *  A map point is new if it was inserted less than this path ago, and there
+     *  is no older one within this same distance of the query point. The default
+     *  is about twice the width of the usual robust kernel for a pair of planes.
+     *  The points of a map that was loaded or copied are never new.
+     */
+    double new_surface_path = 0.22;
 
     /** Master switch of the view-direction filter: `false` disables it,
      *  whatever `view_direction_filter` says. Same option as in
@@ -563,6 +596,19 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
 
   /// Per-point, plane-regularized covariance cache, in this map's frame.
   mutable std::vector<mrpt::math::CMatrixFloat33> cov_;
+
+  /// The neighbors of a point, for joint_pair_direction. In this map's frame.
+  struct NeighborhoodShape
+  {
+    /// Upper triangle, by rows, of their covariance over the variance of their noise.
+    std::array<float, 6> spread = {};
+    /// Zero if there is no plane.
+    std::array<float, 3> normal = {};
+  };
+
+  /// Next to cov_, and valid as it is. Only filled in if usesJointDirection().
+  mutable std::vector<NeighborhoodShape> shape_;
+
   /// One of the COV_* states, see IncrementalPointCloud.cpp.
   mutable std::vector<uint8_t> cov_valid_;
 
@@ -570,6 +616,13 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
   /// good), valid only while the index content version stays the same.
   mutable std::vector<uint32_t> provisional_cov_slots_;
   mutable uint64_t              provisional_cov_version_ = 0;
+
+  /// Path [m] traveled by the sensor when each point was inserted, see new_surface_path.
+  mutable std::vector<float> insertion_path_;
+
+  /// Path [m] traveled by the sensor up to the last insertion, and where it was.
+  double                              path_ = 0;
+  std::optional<mrpt::math::TPoint3D> last_insertion_position_;
 
   /// Diagnostics only: how many times a point covariance has been estimated.
   mutable std::atomic<uint64_t> cov_computations_{0};
@@ -651,6 +704,15 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
    *  never write to the same cache entry.
    */
   void ensureCovariancesFor(const std::vector<uint32_t>& slots) const;
+
+  /// Whether the directions of the pairs come from both sides, see joint_pair_direction.
+  [[nodiscard]] bool usesJointDirection() const;
+
+  /** Lowers the weight of the pairs from `firstPairing` on whose map point
+   *  belongs to a new surface, see new_surface_path. */
+  void weightPairsOfNewSurfaces(
+      const mrpt::poses::CPose3D& localMapPose, mp2p_icp::MatchedPointWithCovList& pairings,
+      std::size_t firstPairing) const;
 
   /** Drops the points appended from `firstAppended` on (not indexed yet) that
    *  lie closer than `min_distance_between_points` to an indexed point.
