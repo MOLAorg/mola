@@ -3,6 +3,14 @@ Changelog for package mola_relocalization
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
+Forthcoming
+-----------
+* Merge pull request `#353 <https://github.com/MOLAorg/mola/issues/353>`_ from MOLAorg/feat/search-scan-in-map
+  mola_relocalization: search_scan_in_map(), a coarse search of a scan in a map
+* Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 

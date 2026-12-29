@@ -2,6 +2,12 @@
 Changelog for package mola_pose_list
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 

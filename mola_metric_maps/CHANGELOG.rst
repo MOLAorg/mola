@@ -2,6 +2,58 @@
 Changelog for package mola_metric_maps
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#354 <https://github.com/MOLAorg/mola/issues/354>`_ from MOLAorg/perf/joint-direction
+  IncrementalPointCloud: cheaper joint direction of the pairs
+* Merge pull request `#352 <https://github.com/MOLAorg/mola/issues/352>`_ from MOLAorg/feat/pairs-of-new-surfaces
+  IncrementalPointCloud: joint direction of the pairs, and less weight for new surfaces
+* Merge pull request `#351 <https://github.com/MOLAorg/mola/issues/351>`_ from MOLAorg/fix/keyframes-with-invalid-points
+  KeyframePointCloudMap: leave out the points that are not finite
+* Merge pull request `#350 <https://github.com/MOLAorg/mola/issues/350>`_ from MOLAorg/fix/invalid-points
+  KeyframePointCloudMap: skip points that are not finite
+* Merge pull request `#349 <https://github.com/MOLAorg/mola/issues/349>`_ from MOLAorg/fix/map-tests-and-clear
+  Map tests: memory that the maps hold; VoxelStatsMap::clear() releases its working memory
+* Merge pull request `#347 <https://github.com/MOLAorg/mola/issues/347>`_ from MOLAorg/perf/voxel-index-room
+  IncrementalPointCloud: the cost of an insertion does not depend on the reserved room
+* Merge pull request `#346 <https://github.com/MOLAorg/mola/issues/346>`_ from MOLAorg/perf/voxel-stats-scan-buffers
+  VoxelStatsMap: faster grouping of the points of a scan
+* Merge pull request `#345 <https://github.com/MOLAorg/mola/issues/345>`_ from MOLAorg/fix/point-map-loaded-and-short-fields
+  IncrementalPointCloud: maps saved with NaN, and observations without fields
+* Merge pull request `#344 <https://github.com/MOLAorg/mola/issues/344>`_ from MOLAorg/fix/voxel-index-far-queries
+  Voxel hash index: do not go through the whole map if the search radius does not reach it
+* Merge pull request `#343 <https://github.com/MOLAorg/mola/issues/343>`_ from MOLAorg/fix/point-map-nan-coordinates
+  IncrementalPointCloud: leave out the points with a coordinate that is not finite
+* Merge remote-tracking branch 'origin/develop' into fix/voxel-index-far-queries
+  # Conflicts:
+  #	mola_metric_maps/tests/test-mola_metric_maps_incrementalpointcloud.cpp
+* Merge remote-tracking branch 'origin/develop' into fix/point-map-nan-coordinates
+  # Conflicts:
+  #	mola_metric_maps/tests/test-mola_metric_maps_incrementalpointcloud.cpp
+* Merge pull request `#342 <https://github.com/MOLAorg/mola/issues/342>`_ from MOLAorg/fix/voxel-index-ring-bound
+  Voxel hash index: right bound for the voxels out of the visited rings
+* Merge pull request `#337 <https://github.com/MOLAorg/mola/issues/337>`_ from MOLAorg/perf/voxel-stats-stable-cells
+  VoxelStatsMap: cells do not move when their hash table grows
+* Merge pull request `#340 <https://github.com/MOLAorg/mola/issues/340>`_ from MOLAorg/perf/voxel-hash-occupancy
+  Voxel hash index: find the occupied voxels around a query by blocks
+* Merge pull request `#339 <https://github.com/MOLAorg/mola/issues/339>`_ from MOLAorg/perf/view-side-early-out
+  Side of the surface test: no eigen-decomposition for similar views
+* Merge pull request `#338 <https://github.com/MOLAorg/mola/issues/338>`_ from MOLAorg/perf/point-map-insertion
+  IncrementalPointCloud: parallel check of the minimum distance, and reserved covariance caches
+* Merge pull request `#336 <https://github.com/MOLAorg/mola/issues/336>`_ from MOLAorg/perf/voxel-hash-simd
+  IncrementalPointCloud: compare the points of a voxel by groups of eight
+* Merge pull request `#335 <https://github.com/MOLAorg/mola/issues/335>`_ from MOLAorg/perf/voxel-stats-map-prune
+  VoxelStatsMap: prune the far cells by blocks
+* Merge pull request `#332 <https://github.com/MOLAorg/mola/issues/332>`_ from MOLAorg/feat/thin-cells-by-covariance
+  VoxelStatsMap: offer the number of scan lines of each cell to matchers
+* Merge pull request `#331 <https://github.com/MOLAorg/mola/issues/331>`_ from MOLAorg/feat/cells-drop-low-support
+  VoxelStatsMap: optionally withhold cells fed by too few LiDAR rings
+* Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Merge pull request `#316 <https://github.com/MOLAorg/mola/issues/316>`_ from MOLAorg/feat/voxelstatsmap-frame-change
+  VoxelStatsMap: frame change and merging (MetricMapMergeCapable)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 * New VoxelStatsMap, a voxel map of surface statistics; mola_metric_maps now requires mp2p_icp >= 3.4.0 (`#311 <https://github.com/MOLAorg/mola/issues/311>`_)

@@ -2,6 +2,14 @@
 Changelog for package mola_launcher
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#323 <https://github.com/MOLAorg/mola/issues/323>`_ from MOLAorg/fix/mola-cli-init-failure-exit-code
+  mola-cli: exit with code 1 if a module fails
+* Merge pull request `#318 <https://github.com/MOLAorg/mola/issues/318>`_ from MOLAorg/feat/mola-cli-offline-replay
+  mola-cli: offline replay mode (--offline-replay)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 

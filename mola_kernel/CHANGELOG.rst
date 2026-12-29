@@ -2,6 +2,26 @@
 Changelog for package mola_kernel
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#333 <https://github.com/MOLAorg/mola/issues/333>`_ from MOLAorg/feat/geo-fix-enu-cov
+  BridgeROS2: geo-referenced pose also as NavSatFix (geo_fix), with its ENU covariance
+* Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing
+  Respect BUILD_TESTING in every package
+* Merge pull request `#326 <https://github.com/MOLAorg/mola/issues/326>`_ from MOLAorg/fix/enu-utm-grid-convergence
+  Publish enu -> utm with the UTM grid convergence rotation
+* Merge pull request `#324 <https://github.com/MOLAorg/mola/issues/324>`_ from MOLAorg/fix/offline-replay-beam-correction
+  OfflineReplay: apply the LiDAR beam correction of the data sources
+* Merge pull request `#320 <https://github.com/MOLAorg/mola/issues/320>`_ from MOLAorg/fix/rawlog-unload-read-ahead
+  RawlogDataset: random access never unloads the last entries read
+* Merge pull request `#318 <https://github.com/MOLAorg/mola/issues/318>`_ from MOLAorg/feat/mola-cli-offline-replay
+  mola-cli: offline replay mode (--offline-replay)
+* Merge pull request `#319 <https://github.com/MOLAorg/mola/issues/319>`_ from MOLAorg/fix/offline-replay-review
+  OfflineReplay: fixes from review
+* Merge pull request `#317 <https://github.com/MOLAorg/mola/issues/317>`_ from MOLAorg/feat/offline-replay
+  mola_kernel: OfflineReplay driver and BusyStatusProvider interface
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 * Opt-in LiDAR beam elevation correction (`lidar_beam_correction`) applied by all data sources (`#314 <https://github.com/MOLAorg/mola/issues/314>`_)

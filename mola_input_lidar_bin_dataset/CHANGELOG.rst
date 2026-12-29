@@ -2,6 +2,12 @@
 Changelog for package mola_input_lidar_bin_dataset
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#318 <https://github.com/MOLAorg/mola/issues/318>`_ from MOLAorg/feat/mola-cli-offline-replay
+  mola-cli: offline replay mode (--offline-replay)
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 

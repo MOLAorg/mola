@@ -2,6 +2,12 @@
 Changelog for package mola_input_video
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Merge pull request `#328 <https://github.com/MOLAorg/mola/issues/328>`_ from MOLAorg/fix/exported-dependencies
+  Usable installed configs and headers: mola_bridge_ros2, mola_input\_{rawlog,rosbag2,video}
+* Contributors: Jose Luis Blanco-Claraco
+
 3.8.0 (2026-12-11)
 ------------------
 
