@@ -2,8 +2,8 @@
 Changelog for package mola_kernel
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.9.0 (2026-12-29)
+------------------
 * Merge pull request `#333 <https://github.com/MOLAorg/mola/issues/333>`_ from MOLAorg/feat/geo-fix-enu-cov
   BridgeROS2: geo-referenced pose also as NavSatFix (geo_fix), with its ENU covariance
 * Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing

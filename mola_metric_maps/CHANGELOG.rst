@@ -2,8 +2,8 @@
 Changelog for package mola_metric_maps
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+3.9.0 (2026-12-29)
+------------------
 * Merge pull request `#354 <https://github.com/MOLAorg/mola/issues/354>`_ from MOLAorg/perf/joint-direction
   IncrementalPointCloud: cheaper joint direction of the pairs
 * Merge pull request `#352 <https://github.com/MOLAorg/mola/issues/352>`_ from MOLAorg/feat/pairs-of-new-surfaces

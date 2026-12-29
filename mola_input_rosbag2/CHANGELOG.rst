@@ -3,8 +3,8 @@ Changelog for package mola_input_rosbag2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-Forthcoming
------------
+3.9.0 (2026-12-29)
+------------------
 * Merge pull request `#328 <https://github.com/MOLAorg/mola/issues/328>`_ from MOLAorg/fix/exported-dependencies
   Usable installed configs and headers: mola_bridge_ros2, mola_input\_{rawlog,rosbag2,video}
 * Merge pull request `#327 <https://github.com/MOLAorg/mola/issues/327>`_ from MOLAorg/fix/respect-build-testing
