@@ -422,6 +422,9 @@ have the scans without motion compensation and the IMU at 100 Hz:
 
 .. code-block:: bash
 
+    # Its Python dependencies, in a virtual environment:
+    python3 -m venv ~/kitti-raw-env
+    source ~/kitti-raw-env/bin/activate
     pip install numpy scipy rosbags
 
     # Sequence 04 of the odometry benchmark. A raw drive can also be given by its name:

@@ -156,7 +156,7 @@ Results that look fine but are not
 Two checks worth making before trusting any error number:
 
 - **Read the run summary.** ``Run totals: registrations=N no_motion_model=K
-  icp_rejected=M``. The first five scans always count as ``no_motion_model``. A larger
+  icp_rejected=M``. By default, the first five scans count as ``no_motion_model``. A larger
   value means part of the trajectory was registered from a standstill guess with no motion
   prior at all, whatever the error metric says.
 - **Confirm the estimate spans the whole ground truth.** A run that stopped

@@ -196,7 +196,7 @@ Repository: https://github.com/MOLAorg/mola_simple_wrapper
 
 It reads rawlogs, ROS 2 bags, KITTI, KITTI-360, MulRan and Paris-Luco. The parameters of
 the method are in a YAML file, which is mandatory: the repository has those of the authors
-in `upstream/configs <https://github.com/MOLAorg/mola_simple_wrapper/tree/main/upstream/configs>`_.
+in `upstream/configs <https://github.com/MOLAorg/mola_simple_wrapper/tree/main/upstream/configs>`__.
 
 .. dropdown:: Compile instructions
    :icon: code-square
@@ -601,7 +601,7 @@ It provides:
 
 CIO-LIO
 --------------------------------------
-Wrapper for `CIO-LIO <https://github.com/Cionix90/cio_lio>`_ (Covariance Informed Optimization
+Wrapper for `CIO-LIO <https://github.com/Cionix90/cio_lio>`__ (Covariance Informed Optimization
 LiDAR-Inertial Odometry).
 
 Repository: https://github.com/MOLAorg/mola_cio_lio_wrapper

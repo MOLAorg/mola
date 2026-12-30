@@ -150,7 +150,8 @@ Two habits, both of which have caught real mistakes:
   quietly stopped early can look excellent on any alignment-based metric.
 
 And read ``no_motion_model`` from the run summary next to whatever error
-number you computed. The first five scans always count. A larger value means part
+number you computed. By default, the first five scans count: they come before there is
+a motion model. A larger value means part
 of the trajectory was registered with no motion prior at all, whatever the error says. The
 proportion of dropped scans is not in that line; it is published separately
 as the ``dropped_ratio`` diagnostic, which is the one to watch when running

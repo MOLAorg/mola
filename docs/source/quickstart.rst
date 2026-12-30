@@ -72,7 +72,7 @@ The last line before shutdown is the run summary:
 health indicators worth knowing about early: ``no_motion_model`` counts scans
 that had to be registered from a standstill guess because the state estimator
 had nothing to offer, and ``icp_rejected`` counts alignments that were thrown
-out. The first five scans of every run have no motion model yet. Beyond them,
+out. By default, the first five scans of a run have no motion model yet. Beyond them,
 both should be at or near zero on a well-behaved sequence, and a larger value
 tells you something about the run that the trajectory alone will not.
 
