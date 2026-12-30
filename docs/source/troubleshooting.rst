@@ -65,7 +65,7 @@ Two runs of the same data give different answers
 
 Expected, if you used the GUI: it paces in real time and drops scans. Use the
 offline CLI instead, or add ``--offline-replay`` to the ``mola-lo-gui-*``
-launcher, which needs MOLA and mola_lidar_odometry newer than 3.8.0 (see
+launcher, which needs MOLA and mola_lidar_odometry 3.9.0 or newer (see
 :ref:`mola_cli_offline_replay`). With mola_lidar_odometry 3.3.0 or older and the
 ``mola::IncrementalPointCloud`` local map, also set
 ``MOLA_INCREMENTAL_MAP_ASYNC_REBUILD=false``, which newer CLIs default to.
@@ -156,8 +156,8 @@ Results that look fine but are not
 Two checks worth making before trusting any error number:
 
 - **Read the run summary.** ``Run totals: registrations=N no_motion_model=K
-  icp_rejected=M``. A non-zero ``no_motion_model`` means part of the
-  trajectory was registered from a standstill guess with no motion prior at
-  all, whatever the error metric says.
+  icp_rejected=M``. The first five scans always count as ``no_motion_model``. A larger
+  value means part of the trajectory was registered from a standstill guess with no motion
+  prior at all, whatever the error metric says.
 - **Confirm the estimate spans the whole ground truth.** A run that stopped
   early can score very well on any alignment-based metric.
