@@ -66,15 +66,15 @@ The last line before shutdown is the run summary:
 
 .. code-block:: text
 
-   Run totals: registrations=79 no_motion_model=0 (0.00%) icp_rejected=0 (0.00%)
+   Run totals: registrations=79 no_motion_model=5 (6.33%) icp_rejected=0 (0.00%)
 
 ``registrations`` is how many scans were aligned. The other two are the
 health indicators worth knowing about early: ``no_motion_model`` counts scans
 that had to be registered from a standstill guess because the state estimator
 had nothing to offer, and ``icp_rejected`` counts alignments that were thrown
-out. Both should be at or near zero on a well-behaved sequence, and a
-non-zero value tells you something about the run that the trajectory alone
-will not.
+out. By default, the first five scans of a run have no motion model yet. Beyond them,
+both should be at or near zero on a well-behaved sequence, and a larger value
+tells you something about the run that the trajectory alone will not.
 
 
 4. Where to go next

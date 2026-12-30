@@ -75,7 +75,7 @@ for how to choose one.
      - Live or offline video sources, via OpenCV.
    * - `mola_input_ouster <https://github.com/MOLAorg/mola_input_ouster>`_
      - Ouster LiDARs through the native Ouster SDK: direct sensor connection
-       and PCAP replay, with no ROS middleware in between.
+       and PCAP or OSF replay, with no ROS middleware in between.
    * - `mola_academic_datasets <https://github.com/MOLAorg/mola_academic_datasets>`_
      - *Metapackage*, not a module itself; it bundles the readers for public
        benchmark datasets, each of which is one:

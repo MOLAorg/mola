@@ -132,8 +132,8 @@ depend on timing (see below). At the end of the input, those modules flush any
 data they were holding back, and then the usual end-of-dataset behavior follows
 (e.g. ``quit_mola_app_on_dataset_end``). See :ref:`concept_offline_replay`.
 
-This mode needs a MOLA release newer than 3.8.0, and the ``mola-lo-gui-*``
-examples below a mola_lidar_odometry release newer than 3.8.0.
+This mode needs MOLA 3.9.0 or newer, and the ``mola-lo-gui-*`` examples below,
+mola_lidar_odometry 3.9.0 or newer.
 
 Example: any MOLA system whose data sources are datasets, with the flag or with
 the environment variable:

@@ -40,7 +40,7 @@ Generic formats
      - `mola_input_rawlog <https://github.com/MOLAorg/mola/tree/develop/mola_input_rawlog>`_
      - ``mola-lo-gui-rawlog <file.rawlog>`` or
        ``mola-lo-cli-rawlog <file.rawlog>``
-   * - **KITTI-style ``.bin`` directories**
+   * - **KITTI-style directories** (``.bin``)
      - `mola_input_lidar_bin_dataset <https://github.com/MOLAorg/mola/tree/develop/mola_input_lidar_bin_dataset>`_
      - No odometry launcher yet; to **replay** one, use
        ``mola-cli $(ros2 pkg prefix mola_demos)/share/mola_demos/mola-cli-launchs/lidar_bin_directory_just_replay.yaml``
@@ -70,7 +70,11 @@ comes in two flavors: ``mola-lo-gui-<name>`` for interactive replay with the
 
 The list of supported datasets, with one page each (where to put the data, the exact
 commands, and every tuned default with the reasoning behind it), is in
-:ref:`supported_datasets`. For example:
+:ref:`supported_datasets`. KITTI, KITTI-360, MulRan and Paris-Luco are read in their
+original layout, by the modules of
+`mola_academic_datasets <https://github.com/MOLAorg/mola_academic_datasets>`_. FoMo,
+Odyssey and the raw recordings of KITTI have to be converted to a ROS 2 bag first. The rest
+are read from the bags that their authors publish. For example:
 
 .. code-block:: bash
 
@@ -84,8 +88,14 @@ commands, and every tuned default with the reasoning behind it), is in
     mola-lo-gui-mulran KAIST01 --offline-replay
 
 Every launcher prints its own usage, including the dataset-specific
-environment variables it honors, when run with no arguments. For
+environment variables it honors, when run with no arguments (except the ones of
+Paris-Luco, which has a single sequence and just runs). For
 ``--offline-replay``, see :ref:`mola_cli_offline_replay`.
+
+There is also a reader for `EuRoC <https://doi.org/10.1177/0278364915620033>`_ (stereo cameras and
+IMU, without LiDAR), ``mola_input_euroc_dataset``. To replay a sequence, use
+``mola-cli $(ros2 pkg prefix mola_demos)/share/mola_demos/mola-cli-launchs/euroc_stereo_just_replay.yaml``,
+with ``EUROC_BASE_DIR`` and ``EUROC_SEQ`` in the environment.
 
 .. seealso::
    :ref:`Launching MOLA-LO <launching_mola_lo>` for the full reference, and
@@ -113,7 +123,7 @@ environment variables it honors, when run with no arguments. For
      - Direct connection to an Ouster sensor (or replay of a PCAP/OSF
        recording) with no ROS middleware in the loop. Launchers:
        ``mola-lo-gui-ouster``, and ``mola-lo-gui-ouster-rev8`` for Rev8
-       high-resolution models (e.g. OS-1-MAX).
+       high-resolution models (e.g. OS-1-MAX): see :ref:`dataset_ouster`.
    * - **mrpt-hwdrivers**
      - Direct connection to sensors supported by MRPT without ROS: 2D lidars
        (Hokuyo, SICK, RP-Lidar, Ibeo), Velodyne 3D lidars, cameras (OpenCV /
