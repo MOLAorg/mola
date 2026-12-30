@@ -74,8 +74,7 @@ so exactly the same input datasets can be processed by different methods.
      - GPL-3.0 / BSD-3-Clause
 
 They are not in the ROS distributions: build them from sources, as explained below for each one.
-The licenses above are those of the sources. The core modules of MOLA are under the GPL-3.0, and so
-is, as a whole, a program that links them.
+The licenses above are those of the sources of each repository. MOLA has its own: see its README.
 
 To compare methods, keep in mind that:
 
