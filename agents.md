@@ -966,9 +966,13 @@ sibling checkouts).
 **Generated pages**: `docs/generate_dataset_pages.py` builds one page per public
 dataset at doc-build time by parsing `mola_lidar_odometry`'s per-dataset shell
 profiles and their wrapper scripts (invocation for GUI and offline CLI, plus GUI
-with `--offline-replay` for the profiles that have both, every
-published setting with the comment that justifies it, the launch file and
-pipeline it selects). They are **not committed** -- edit the profile, not a page.
+with `--offline-replay` for the profiles that have both, the usage message, every
+published setting with the comment that justifies it and the shell conditions it
+is under, the launch file, pipeline and state estimator it selects). They are
+**not committed** -- edit the profile, not a page. The comment of a setting is the
+one right above it, with no blank line in between: it is shown once for all the
+settings that follow. Comment lines starting with `##` are not published: use them
+for remarks to maintainers.
 Published results for a dataset are written by hand in
 `docs/source/dataset-results/<name>.rst.inc`, shown on its page when present.
 `.github/workflows/check-docs.yml` reconstructs the sibling-repo layout, runs the
@@ -983,11 +987,15 @@ generated index), an entry in `TITLE_OVERRIDES` in
 `docs/generate_dataset_pages.py` when the title case of the profile name is not
 the dataset's real name, and an update of any hand-written page that names
 datasets (`docs/source/supported-sensors.rst` lists the generic launchers:
-`rosbag1`, `rosbag2`, `rawlog`, `ouster*`; `why-mola.rst` names a few
-datasets). The docs host rebuilds `develop` of every repo every 15 minutes:
+`rosbag1`, `rosbag2`, `rawlog`, `ouster*`, and the datasets that are not read from
+their own bags; `why-mola.rst` names a few datasets). The docs host rebuilds `develop` of every repo every 15 minutes:
 after the merge, check that `https://docs.mola-slam.org/latest/datasets/<name>.html`
 exists and appears in the index. Docs-only fixes to this repo go straight to
 `develop`, without a PR.
+
+**Wrappers of other methods** (`docs/source/wrappers_3rd_party.rst`): one section
+per public `MOLAorg/mola_*_wrapper` repo, plus a row in its table (sensors, program,
+licenses). Update it when a wrapper is published or its options change.
 
 **Consequence**: do not remove toctree entries from `docs/source/modules.rst` (or
 other `.rst` files) just because a package moved to a different repo — the entry will
