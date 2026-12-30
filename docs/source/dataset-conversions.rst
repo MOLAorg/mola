@@ -411,3 +411,21 @@ Once installed or built from sources, you can convert a LAS file to text format 
     # For .las files with RGB color:
     las2txt64 -i input.las -o output.txt -parse xyzRGB -scale_RGB_to_8bit
 
+|
+
+7. KITTI raw recordings ⇒ ROS 2
+--------------------------------
+The raw recordings of `KITTI <https://www.cvlibs.net/datasets/kitti/raw_data.php>`_ are not
+published as bags. ``mola-kitti-raw-to-rosbag2``, installed with ``mola_lidar_odometry``,
+converts their "unsynced+unrectified" files (``*_extract.zip``, no need to unzip them), which
+have the scans without motion compensation and the IMU at 100 Hz:
+
+.. code-block:: bash
+
+    pip install numpy scipy rosbags
+
+    # Sequence 04 of the odometry benchmark. A raw drive can also be given by its name:
+    mola-kitti-raw-to-rosbag2 --raw-dir /path/to/kitti-raw --out /path/to/kitti-raw-bags 04
+
+Run it with ``--help`` for the expected files and all the options. The result is the input of the
+``mola-lo-gui-kitti-raw`` and ``mola-lo-cli-kitti-raw`` launchers: see :ref:`supported_datasets`.
