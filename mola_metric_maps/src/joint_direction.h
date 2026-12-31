@@ -21,6 +21,7 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mola::internal
 {
@@ -108,13 +109,28 @@ inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& m)
   return Eigen::Vector3d(xz, yz, zz).normalized();
 }
 
+/** The least `inPlaneWeight` for which the matrix of turnedDiscPairInformation()
+ *  is still positive definite in single precision, up to 1.
+ *
+ *  Its largest eigenvalue is up to 1/(2 lambda), so rounding changes the others by
+ *  up to epsilon/(4 lambda), and the smallest one is half the weight, or more. */
+inline double minInPlaneWeight(double lambda)
+{
+  constexpr double MARGIN = 1.5;
+  constexpr double EPS    = std::numeric_limits<float>::epsilon();
+  return lambda > 0 ? std::min(1.0, MARGIN * EPS / (2.0 * lambda)) : 1.0;
+}
+
 /** Information matrix of a pair of discs, `(C1 + C2)^-1`, turned by the shortest
  *  rotation that takes its strongest axis to `n`.
  *
  *  The axes of the sum of two discs are the bisectors of their normals, `n1` and
- *  `n2`, and the line common to both planes. All vectors must be unit ones. */
+ *  `n2`, and the line common to both planes. All vectors must be unit ones.
+ *
+ *  The information along the two other axes is multiplied by `inPlaneWeight`. */
 inline Eigen::Matrix3d turnedDiscPairInformation(
-    const Eigen::Vector3d& n1, const Eigen::Vector3d& n2, const Eigen::Vector3d& n, double lambda)
+    const Eigen::Vector3d& n1, const Eigen::Vector3d& n2, const Eigen::Vector3d& n, double lambda,
+    double inPlaneWeight = 1.0)
 {
   // The sign of a normal is arbitrary: take both, and n, to the same side.
   const double          cosine    = std::clamp(n1.dot(n2), -1.0, 1.0);
@@ -125,13 +141,13 @@ inline Eigen::Matrix3d turnedDiscPairInformation(
   // Eigenvalues of (C1 + C2)^-1: along the bisector of both normals, along the
   // other bisector, and 1/2 along the common line.
   // (this form of the first one keeps lambda even if it is below the epsilon)
-  const double     k         = 1.0 - lambda;
-  const double     infoFirst = 1.0 / (2.0 * lambda + k * (1.0 - std::abs(cosine)));
-  const double     infoOther = 1.0 / (2.0 - k * (1.0 - std::abs(cosine)));
-  constexpr double INFO_LINE = 0.5;
+  const double k         = 1.0 - lambda;
+  const double infoFirst = 1.0 / (2.0 * lambda + k * (1.0 - std::abs(cosine)));
+  const double infoOther = inPlaneWeight / (2.0 - k * (1.0 - std::abs(cosine)));
+  const double infoLine  = inPlaneWeight * 0.5;
 
   Eigen::Matrix3d info =
-      INFO_LINE * Eigen::Matrix3d::Identity() + (infoFirst - INFO_LINE) * ns * ns.transpose();
+      infoLine * Eigen::Matrix3d::Identity() + (infoFirst - infoLine) * ns * ns.transpose();
 
   // The other bisector, unless both normals are the same:
   Eigen::Vector3d  other     = n1 - n2s;
@@ -141,7 +157,7 @@ inline Eigen::Matrix3d turnedDiscPairInformation(
   {
     // Rotation from `strongest` to `ns`, of a vector orthogonal to the first one:
     other -= (other.dot(ns) / (1.0 + strongest.dot(ns))) * (strongest + ns);
-    info += ((infoOther - INFO_LINE) / otherSqr) * other * other.transpose();
+    info += ((infoOther - infoLine) / otherSqr) * other * other.transpose();
   }
   return info;
 }

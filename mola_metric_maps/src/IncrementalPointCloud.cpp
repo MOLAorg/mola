@@ -1629,6 +1629,12 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
   const double          lambda = creationOptions.plane_regularization_lambda;
   const Eigen::Matrix3d Rd     = R.cast<double>();
 
+  ASSERTMSG_(
+      creationOptions.pair_in_plane_weight > 0 && creationOptions.pair_in_plane_weight <= 1,
+      "pair_in_plane_weight must be in (0,1]");
+  const double inPlaneWeight =
+      std::max(creationOptions.pair_in_plane_weight, internal::minInPlaneWeight(lambda));
+
   // Both sides must have been made alike:
   const bool jointDirection = usesJointDirection() && localPc->usesJointDirection() &&
                               localPc->creationOptions.plane_regularization_lambda == lambda;
@@ -1664,10 +1670,10 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
       {
         const Eigen::Matrix3f both =
             toEigen(shapeGlobal.spread) + R * toEigen(shapeLocal.spread) * R.transpose();
-        p.cov_inv.asEigen() =
-            internal::turnedDiscPairInformation(
-                nGlobal, Rd * nLocal, internal::smallestAxis(both.cast<double>()), lambda)
-                .cast<float>();
+        p.cov_inv.asEigen() = internal::turnedDiscPairInformation(
+                                  nGlobal, Rd * nLocal, internal::smallestAxis(both.cast<double>()),
+                                  lambda, inPlaneWeight)
+                                  .cast<float>();
         return;
       }
     }
@@ -2072,6 +2078,7 @@ void IncrementalPointCloud::TCreationOptions::loadFromConfigFile(
   MRPT_LOAD_CONFIG_VAR(max_plane_deviation_for_cov, double, c, s);
   MRPT_LOAD_CONFIG_VAR(plane_regularization_lambda, double, c, s);
   MRPT_LOAD_CONFIG_VAR(joint_pair_direction, bool, c, s);
+  MRPT_LOAD_CONFIG_VAR(pair_in_plane_weight, double, c, s);
   MRPT_LOAD_CONFIG_VAR(new_surface_path, double, c, s);
   MRPT_LOAD_CONFIG_VAR(min_correspondences_for_cov, uint64_t, c, s);
   MRPT_LOAD_CONFIG_VAR(max_distance_for_cov, double, c, s);
@@ -2098,6 +2105,7 @@ void IncrementalPointCloud::TCreationOptions::dumpToTextStream(std::ostream& out
   LOADABLEOPTS_DUMP_VAR(max_plane_deviation_for_cov, double);
   LOADABLEOPTS_DUMP_VAR(plane_regularization_lambda, double);
   LOADABLEOPTS_DUMP_VAR(joint_pair_direction, bool);
+  LOADABLEOPTS_DUMP_VAR(pair_in_plane_weight, double);
   LOADABLEOPTS_DUMP_VAR(new_surface_path, double);
   LOADABLEOPTS_DUMP_VAR(min_correspondences_for_cov, int);
   LOADABLEOPTS_DUMP_VAR(max_distance_for_cov, double);
@@ -2111,7 +2119,7 @@ void IncrementalPointCloud::TCreationOptions::dumpToTextStream(std::ostream& out
 void IncrementalPointCloud::TCreationOptions::writeToStream(
     mrpt::serialization::CArchive& out) const
 {
-  const int8_t version = 7;
+  const int8_t version = 8;
   out << version;
   out << remove_points_farther_than << async_rebuild << alpha_balance << alpha_deleted
       << reserve_points << k_correspondences_for_cov << min_correspondences_for_cov
@@ -2124,6 +2132,7 @@ void IncrementalPointCloud::TCreationOptions::writeToStream(
   out << min_distance_between_points;  // v5
   out << static_cast<uint8_t>(index_type) << index_voxel_size;  // v6
   out << joint_pair_direction << new_surface_path;  // v7
+  out << pair_in_plane_weight;  // v8
 }
 
 void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization::CArchive& in)
@@ -2144,6 +2153,7 @@ void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization
     case 5:
     case 6:
     case 7:
+    case 8:
     {
       in >> remove_points_farther_than >> async_rebuild >> alpha_balance >> alpha_deleted >>
           reserve_points >> k_correspondences_for_cov >> min_correspondences_for_cov >>
@@ -2194,6 +2204,10 @@ void IncrementalPointCloud::TCreationOptions::readFromStream(mrpt::serialization
       if (version >= 7)
       {
         in >> joint_pair_direction >> new_surface_path;
+      }
+      if (version >= 8)
+      {
+        in >> pair_in_plane_weight;
       }
     }
     break;
