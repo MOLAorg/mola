@@ -1626,9 +1626,14 @@ void IncrementalPointCloud::nn_search_cov2cov_impl(
   std::vector<mp2p_icp::point_with_cov_pair_t> assembled(nMatches);
   std::vector<uint8_t>                         keepPair(nMatches, 1);
 
-  const double          lambda        = creationOptions.plane_regularization_lambda;
-  const double          inPlaneWeight = creationOptions.pair_in_plane_weight;
-  const Eigen::Matrix3d Rd            = R.cast<double>();
+  const double          lambda = creationOptions.plane_regularization_lambda;
+  const Eigen::Matrix3d Rd     = R.cast<double>();
+
+  ASSERTMSG_(
+      creationOptions.pair_in_plane_weight > 0 && creationOptions.pair_in_plane_weight <= 1,
+      "pair_in_plane_weight must be in (0,1]");
+  const double inPlaneWeight =
+      std::max(creationOptions.pair_in_plane_weight, internal::minInPlaneWeight(lambda));
 
   // Both sides must have been made alike:
   const bool jointDirection = usesJointDirection() && localPc->usesJointDirection() &&

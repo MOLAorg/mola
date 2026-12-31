@@ -85,8 +85,9 @@ void init_incremental_point_cloud(py::module_& m)
           "Take the direction of a cov-to-cov pair from the neighbors of both points together.")
       .def_readwrite(
           "pair_in_plane_weight", &Cr::pair_in_plane_weight,
-          "Factor for the information along the surface of the cov-to-cov pairs of two planes "
-          "(1: as in GICP).")
+          "Factor, in (0,1], for the information along the surface of the cov-to-cov pairs of two "
+          "planes (1: as in GICP). Read from the global map; only used with "
+          "joint_pair_direction.")
       .def_readwrite(
           "new_surface_path", &Cr::new_surface_path,
           "Path [m] until a surface that has just appeared counts as any other in the cov-to-cov "

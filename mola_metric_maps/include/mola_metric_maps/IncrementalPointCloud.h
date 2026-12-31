@@ -481,7 +481,10 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      *  as open and flat ground, the sum of these small terms may exceed what
      *  the few other surfaces say.
      *
-     *  It has no effect on the pairs that joint_pair_direction does not change.
+     *  It is read from the global map of the search, and has no effect on the
+     *  pairs that joint_pair_direction does not change. Values too small for the
+     *  single precision of the matrices of the pairs, below some
+     *  1e-7 / plane_regularization_lambda, act as that one.
      *  See the note on `Censi3D` in new_surface_path.
      */
     double pair_in_plane_weight = 1;

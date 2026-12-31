@@ -2203,7 +2203,7 @@ class IncrementalPointCloud(mrpt.maps.CGenericPointsMap):
         @property
         def pair_in_plane_weight(self) -> float:
             """
-            Factor for the information along the surface of the cov-to-cov pairs of two planes (1: as in GICP).
+            Factor, in (0,1], for the information along the surface of the cov-to-cov pairs of two planes (1: as in GICP). Read from the global map; only used with joint_pair_direction.
             """
         @pair_in_plane_weight.setter
         def pair_in_plane_weight(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:

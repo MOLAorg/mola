@@ -520,8 +520,9 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
     next to `cov_`; closed forms in `src/joint_direction.h`), keeping the
     eigenvalues of the GICP information matrix. Needs the option and the same
     `plane_regularization_lambda`, in (0,1), in both maps; otherwise, as in GICP.
-  - `pair_in_plane_weight` (1, no change, by default): factor for the two smallest
-    eigenvalues of those same pairs, i.e. what they say along the surface.
+  - `pair_in_plane_weight` (1, no change, by default; read from the global map):
+    factor for the two smallest eigenvalues of those same pairs, i.e. what they say
+    along the surface. Bounded below (`minInPlaneWeight()`) by single precision.
   - `new_surface_path` [m] (0, off, here; the pipelines of `mola_lidar_odometry`
     set it): pairs whose map point was inserted less than this path ago, without
     any older point within the same distance, only count by their excess over the

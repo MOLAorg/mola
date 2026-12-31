@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -167,6 +168,31 @@ void test_turned_information_in_plane_weight()
     ASSERT_LT_((after.eigenvalues() - expected).norm(), 1e-6 * full.norm());
     ASSERT_LT_(angleBetween(after.eigenvectors().col(2), n), 1e-3);
   }
+}
+
+// With the least weight, the matrix must still be positive definite once in floats:
+void test_turned_information_least_in_plane_weight()
+{
+  for (const double lambda : {1e-2, 1e-3, 1e-4, 1e-5})
+  {
+    const double weight = mola::internal::minInPlaneWeight(lambda);
+    ASSERT_GT_(weight, 0.0);
+    ASSERT_LT_(weight, 1.0);
+    for (int i = 0; i < 20000; i++)
+    {
+      const Eigen::Vector3d n1 = randomUnitVector();
+      const Eigen::Vector3d n2 = i % 2 == 0 ? n1 : randomUnitVector();
+      const Eigen::Vector3d n  = i % 4 < 2 ? n1 : randomUnitVector();
+      const Eigen::Matrix3d info =
+          mola::internal::turnedDiscPairInformation(n1, n2, n, lambda, weight)
+              .cast<float>()
+              .cast<double>();
+      ASSERT_GT_(Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(info).eigenvalues()[0], 0.0);
+    }
+  }
+  // Nothing to say in floats, or no regularization: as in GICP.
+  ASSERT_EQUAL_(mola::internal::minInPlaneWeight(1e-12), 1.0);
+  ASSERT_EQUAL_(mola::internal::minInPlaneWeight(0.0), 1.0);
 }
 
 // As shapePointCovariance(), it must work with a lambda below the double epsilon:
@@ -339,6 +365,20 @@ void test_in_plane_weight()
   for (size_t i = 0; i < gicp.size(); i++)
   {
     ASSERT_(gicp[i].cov_inv == gicpLess[i].cov_inv);
+  }
+
+  for (const double wrong : {0.0, -0.1, 1.1, std::numeric_limits<double>::quiet_NaN()})
+  {
+    bool refused = false;
+    try
+    {
+      pairsWith(wrong, true);
+    }
+    catch (const std::exception&)
+    {
+      refused = true;
+    }
+    ASSERT_(refused);
   }
 }
 
@@ -934,6 +974,7 @@ int main()
     test_smallest_axis_and_disc_normal();
     test_turned_information();
     test_turned_information_in_plane_weight();
+    test_turned_information_least_in_plane_weight();
     test_turned_information_tiny_lambda();
     test_joint_direction();
     test_in_plane_weight();

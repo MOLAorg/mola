@@ -21,6 +21,7 @@
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mola::internal
 {
@@ -106,6 +107,18 @@ inline Eigen::Vector3d smallestAxis(const Eigen::Matrix3d& m)
     return Eigen::Vector3d(xy, yy, yz).normalized();
   }
   return Eigen::Vector3d(xz, yz, zz).normalized();
+}
+
+/** The least `inPlaneWeight` for which the matrix of turnedDiscPairInformation()
+ *  is still positive definite in single precision, up to 1.
+ *
+ *  Its largest eigenvalue is up to 1/(2 lambda), so rounding changes the others by
+ *  up to epsilon/(4 lambda), and the smallest one is half the weight, or more. */
+inline double minInPlaneWeight(double lambda)
+{
+  constexpr double MARGIN = 1.5;
+  constexpr double EPS    = std::numeric_limits<float>::epsilon();
+  return lambda > 0 ? std::min(1.0, MARGIN * EPS / (2.0 * lambda)) : 1.0;
 }
 
 /** Information matrix of a pair of discs, `(C1 + C2)^-1`, turned by the shortest
