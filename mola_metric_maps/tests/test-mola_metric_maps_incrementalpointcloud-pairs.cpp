@@ -147,6 +147,28 @@ void test_turned_information()
   }
 }
 
+// Less information along the surfaces: only the two smallest eigenvalues change.
+void test_turned_information_in_plane_weight()
+{
+  constexpr double WEIGHT = 0.01;
+  for (int i = 0; i < 1000; i++)
+  {
+    const Eigen::Vector3d n1   = randomUnitVector();
+    const Eigen::Vector3d n2   = i % 10 == 0 ? n1 : randomUnitVector();
+    const Eigen::Vector3d n    = randomUnitVector();
+    const Eigen::Matrix3d full = mola::internal::turnedDiscPairInformation(n1, n2, n, LAMBDA);
+    const Eigen::Matrix3d info =
+        mola::internal::turnedDiscPairInformation(n1, n2, n, LAMBDA, WEIGHT);
+
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> before(full);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> after(info);
+    const Eigen::Vector3d                                expected =
+        before.eigenvalues().cwiseProduct(Eigen::Vector3d(WEIGHT, WEIGHT, 1.0));
+    ASSERT_LT_((after.eigenvalues() - expected).norm(), 1e-6 * full.norm());
+    ASSERT_LT_(angleBetween(after.eigenvectors().col(2), n), 1e-3);
+  }
+}
+
 // As shapePointCovariance(), it must work with a lambda below the double epsilon:
 void test_turned_information_tiny_lambda()
 {
@@ -278,6 +300,45 @@ void test_joint_direction()
   for (size_t i = 0; i < again.size(); i++)
   {
     ASSERT_(again[i].cov_inv == joint[i].cov_inv);
+  }
+}
+
+// The option changes the pairs of two planes only along them, and no other pair:
+void test_in_plane_weight()
+{
+  constexpr double WEIGHT = 0.01;
+
+  const auto pairsWith = [](double weight, bool joint)
+  {
+    IncrementalPointCloud map;
+    map.creationOptions.pair_in_plane_weight = weight;
+    map.creationOptions.joint_pair_direction = joint;
+    rng.randomize(1234);
+    insertPatch(map, 0, 1e-3);
+    return pairsOf(map, map, CPose3D::Identity());
+  };
+
+  const auto full = pairsWith(1.0, true);
+  const auto less = pairsWith(WEIGHT, true);
+  ASSERT_GT_(full.size(), 500U);
+  ASSERT_EQUAL_(full.size(), less.size());
+  for (size_t i = 0; i < full.size(); i++)
+  {
+    const auto            f = full[i].cov_inv.asEigen();
+    const auto            l = less[i].cov_inv.asEigen();
+    const Eigen::Vector3f x = Eigen::Vector3f::UnitX();
+    const Eigen::Vector3f z = Eigen::Vector3f::UnitZ();
+    ASSERT_LT_(x.dot(l * x), 0.5f * x.dot(f * x));
+    ASSERT_NEAR_(z.dot(l * z), z.dot(f * z), 0.02f * z.dot(f * z));
+  }
+
+  // Not used in the pairs made as in GICP:
+  const auto gicp     = pairsWith(1.0, false);
+  const auto gicpLess = pairsWith(WEIGHT, false);
+  ASSERT_EQUAL_(gicp.size(), gicpLess.size());
+  for (size_t i = 0; i < gicp.size(); i++)
+  {
+    ASSERT_(gicp[i].cov_inv == gicpLess[i].cov_inv);
   }
 }
 
@@ -834,10 +895,12 @@ void test_options()
   mrpt::config::CConfigFileMemory cfg;
   cfg.write("opts", "joint_pair_direction", false);
   cfg.write("opts", "new_surface_path", 0.5);
+  cfg.write("opts", "pair_in_plane_weight", 0.25);
   Options opts;
   opts.loadFromConfigFile(cfg, "opts");
   ASSERT_(!opts.joint_pair_direction);
   ASSERT_EQUAL_(opts.new_surface_path, 0.5);
+  ASSERT_EQUAL_(opts.pair_in_plane_weight, 0.25);
 
   mrpt::io::CMemoryStream buf;
   auto                    arch = mrpt::serialization::archiveFrom(buf);
@@ -847,6 +910,7 @@ void test_options()
   loaded.readFromStream(arch);
   ASSERT_(!loaded.joint_pair_direction);
   ASSERT_EQUAL_(loaded.new_surface_path, 0.5);
+  ASSERT_EQUAL_(loaded.pair_in_plane_weight, 0.25);
 
   // A map saved before these options existed gets their defaults:
   constexpr int8_t PREVIOUS_VERSION             = 6;
@@ -855,6 +919,7 @@ void test_options()
   loaded.readFromStream(arch);
   ASSERT_EQUAL_(loaded.joint_pair_direction, Options().joint_pair_direction);
   ASSERT_EQUAL_(loaded.new_surface_path, Options().new_surface_path);
+  ASSERT_EQUAL_(loaded.pair_in_plane_weight, Options().pair_in_plane_weight);
   ASSERT_EQUAL_(loaded.index_voxel_size, opts.index_voxel_size);
 }
 
@@ -868,8 +933,10 @@ int main()
 
     test_smallest_axis_and_disc_normal();
     test_turned_information();
+    test_turned_information_in_plane_weight();
     test_turned_information_tiny_lambda();
     test_joint_direction();
+    test_in_plane_weight();
     test_joint_direction_against_brute_force();
     test_joint_direction_without_planes();
     test_new_surfaces(mola::PointIndexType::VoxelHash);

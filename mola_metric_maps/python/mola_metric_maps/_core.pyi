@@ -2201,6 +2201,14 @@ class IncrementalPointCloud(mrpt.maps.CGenericPointsMap):
         def new_surface_path(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
             ...
         @property
+        def pair_in_plane_weight(self) -> float:
+            """
+            Factor for the information along the surface of the cov-to-cov pairs of two planes (1: as in GICP).
+            """
+        @pair_in_plane_weight.setter
+        def pair_in_plane_weight(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
         def plane_regularization_lambda(self) -> float:
             """
             Variance along the normal of the regularized covariances (<=0: no regularization).

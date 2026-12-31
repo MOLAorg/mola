@@ -471,6 +471,21 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
      */
     bool joint_pair_direction = true;
 
+    /** Factor, in (0,1], for the information along the surface of the pairs of
+     *  two points with a plane in `nn_search_cov2cov()`; that along the normal
+     *  does not change. 1 (default): as in GICP.
+     *
+     *  What two planes say about a motion along them is only that nearest
+     *  neighbors are close to each other, which holds the sensor where the
+     *  initial guess puts it. Where most surfaces have the same direction, such
+     *  as open and flat ground, the sum of these small terms may exceed what
+     *  the few other surfaces say.
+     *
+     *  It has no effect on the pairs that joint_pair_direction does not change.
+     *  See the note on `Censi3D` in new_surface_path.
+     */
+    double pair_in_plane_weight = 1;
+
     /** Path [m] that the sensor must travel, since a surface was first seen, for
      *  its points to count as any other in `nn_search_cov2cov()`; 0 (default)
      *  disables it.
