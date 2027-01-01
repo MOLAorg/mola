@@ -86,7 +86,8 @@ arguments is in :ref:`the ROS 2 node reference <mola_lo_ros_launch_arguments>`.
   platforms. Since MOLA-LO 3.9.1, that is all it needs: scans are de-skewed
   with the IMU, the first pose is leveled with it (leave the robot still for
   the first second if you can), and the
-  :ref:`smoother <mola_ros2_cookbook_smoother>` predicts the motion. Older
+  :ref:`smoother <mola_ros2_cookbook_smoother>` predicts the motion, if its
+  package is installed and none of the exceptions there applies. Older
   releases also need ``use_imu_for_lio:=True``, which the recipes include.
   For a LiDAR-only odometry although there is an IMU, set
   ``use_imu_for_lio:=False``.
@@ -571,8 +572,9 @@ Run either wrapper without arguments to print its usage and variables.
                       --output-tum-path trajectory.tum \
                       --output-simplemap map.simplemap
 
-The estimator class follows ``MOLA_STATE_ESTIMATOR_YAML`` (the default is the
-simple one). ``MOLA_LINK_FIRST_POSE_SIGMA=1e-6`` pins the first pose of the
+The estimator class follows ``MOLA_STATE_ESTIMATOR_YAML``. Without it, it is the
+smoother if ``MOLA_IMU_TOPIC`` is given and its package is installed (since MOLA-LO
+3.9.1), and the simple one otherwise. ``MOLA_LINK_FIRST_POSE_SIGMA=1e-6`` pins the first pose of the
 smoother to the map origin, as the dataset launchers do when they select it.
 The GUI wrapper saves files only if asked to: see
 :ref:`mola_ros2_cookbook_outputs`. For a bag without ``/tf``, see
@@ -1022,14 +1024,15 @@ variable read by both offline wrappers (``mola-lo-gui-rosbag2`` and
    * - IMU topic
      - ``imu_topic_name:=`` (if not given, ``imu``)
      - ``MOLA_IMU_TOPIC``
-   * - LIO (IMU de-skew), automatic if there is an IMU
+   * - LIO (IMU de-skew), automatic if there is an IMU since MOLA-LO 3.9.1
      - ``use_imu_for_lio:=True``
      - ``MOLA_DESKEW_METHOD=MotionCompensationMethod::IMU``
    * - Initial pitch and roll from the IMU (sensor still at start), automatic if
-       there is an IMU
+       there is an IMU since MOLA-LO 3.9.1
      - ``initial_localization_method:=InitLocalization::PitchAndRollFromIMU``
      - ``MOLA_LO_INITIAL_LOCALIZATION_METHOD=InitLocalization::PitchAndRollFromIMU``
-   * - Smoother state estimator, automatic if there is an IMU
+   * - Smoother state estimator, automatic with an IMU topic since MOLA-LO 3.9.1
+       (see :ref:`mola_ros2_cookbook_smoother`)
      - ``use_state_estimator:=True``
      - ``MOLA_STATE_ESTIMATOR_YAML=<smoother params YAML>``
        (see :ref:`mola_ros2_cookbook_5_1`)

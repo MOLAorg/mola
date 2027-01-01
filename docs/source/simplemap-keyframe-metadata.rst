@@ -120,6 +120,11 @@ Known keys
      - MOLA-LO
      - ``[vx vy vz wx wy wz]``: the twist the scan was de-skewed with, in the vehicle frame.
      - MOLA-LO (local map rebuilds).
+   * - ``deskew_with_imu``
+     - MOLA-LO
+     - ``true`` if the scan was de-skewed with the IMU because there was one, although the pipeline starts with a
+       constant twist. Missing otherwise, also if the pipeline was set to use the IMU.
+     - MOLA-LO (local map rebuilds).
    * - ``map_frame_relevel_rotation``
      - MOLA-LO (map gravity estimation)
      - Written on every keyframe after the odometry re-leveled its map frame during the run (a quoted pose
