@@ -453,6 +453,11 @@ Classes registered by `src/register.cpp` (these are the names a YAML must use):
   index picks up appended points lazily); `creationOptions.remove_points_farther_than`
   trims a cube around the robot on each `insertObservation()`, and the slots
   freed by the index are recycled, keeping storage bounded under churn.
+  It implements `mp2p_icp::MetricMapMergeCapable`: `transform_map_left_multiply()`
+  is `changeCoordinatesReference()` (the path LO's map-frame re-leveling
+  dispatches through, so it waits for background rebuilds, turns the view
+  vectors and rebuilds the index), and `merge_with()` appends the live points of
+  another `IncrementalPointCloud`, turned by the relative pose.
   `remove_points_farther_than` is a **cube half-side** (Chebyshev distance, as in
   `HashedVoxelPointCloud::remove_voxels_farther_than`), NOT a radius on keyframe
   centres like KFM's `remove_frames_farther_than`: every point inside it is kept

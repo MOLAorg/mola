@@ -817,6 +817,29 @@ void IncrementalPointCloud::changeCoordinatesReference(
   changeCoordinatesReference(b);
 }
 
+void IncrementalPointCloud::transform_map_left_multiply(const mrpt::poses::CPose3D& b)
+{
+  changeCoordinatesReference(b);
+}
+
+void IncrementalPointCloud::merge_with(
+    const mp2p_icp::MetricMapMergeCapable&     source,
+    const std::optional<mrpt::poses::CPose3D>& otherRelativePose)
+{
+  const auto* src = dynamic_cast<const IncrementalPointCloud*>(&source);
+  ASSERTMSG_(
+      src,
+      "IncrementalPointCloud::merge_with(): the source must be an "
+      "IncrementalPointCloud too");
+  ASSERT_(src != this);
+
+  // Only the live points: the compacted copy has no tombstones or blanked slots,
+  // and carries every per-point field (view vectors are turned by the pose):
+  const auto live = src->liveCompactedCopy();
+  insertAnotherMap(live.get(), otherRelativePose.value_or(mrpt::poses::CPose3D::Identity()));
+  mark_as_modified();
+}
+
 // =====================================
 // Insertion
 // =====================================
