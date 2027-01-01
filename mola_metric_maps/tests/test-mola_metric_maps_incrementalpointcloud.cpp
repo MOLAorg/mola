@@ -18,6 +18,7 @@
  */
 
 #include <mola_metric_maps/IncrementalPointCloud.h>
+#include <mp2p_icp/MetricMapMergeCapable.h>
 #include <mrpt/config/CConfigFileMemory.h>
 #include <mrpt/io/CFileInputStream.h>
 #include <mrpt/io/CFileOutputStream.h>
@@ -1762,6 +1763,92 @@ void test_base_class_remap_then_append()
   }
 }
 
+// A frame change through MetricMapMergeCapable (the path generic code such as
+// LO's map-frame re-leveling uses) must turn the view vectors and leave the
+// index valid, unlike a base-class CPointsMap call.
+void test_merge_capable_frame_change(mola::PointIndexType type, bool async)
+{
+  mola::IncrementalPointCloud map;
+  useIndex(map, type, async);
+
+  const mrpt::math::TVector3D view(1.0, 0.0, 0.0);
+  map.insertObservation(wallObservation(view), mrpt::poses::CPose3D::Identity());
+  ASSERT_EQUAL_(map.livePointCount(), WALL_POINTS);
+
+  const mrpt::poses::CPose3D T(1.0, -2.0, 0.5, 0.3, 0.15, -0.2);
+  static_cast<mp2p_icp::MetricMapMergeCapable&>(map).transform_map_left_multiply(T);
+
+  ASSERT_EQUAL_(map.livePointCount(), WALL_POINTS);
+  ASSERT_(map.hasPointField("view_x"));
+  const auto expectedView = T.rotateVector(view);
+  for (size_t i = 0; i < map.size(); i++)
+  {
+    assertSameVector(storedView(map, i), expectedView);
+  }
+
+  // The index is consistent with the moved points: the wall center is found
+  // where T puts it.
+  const auto            t = T.translation();
+  mrpt::math::TPoint3Df center;
+  center.x = static_cast<float>(t.x);
+  center.y = static_cast<float>(t.y);
+  center.z = static_cast<float>(t.z);
+  mrpt::math::TPoint3Df nn;
+  float                 d  = 0;
+  uint64_t              id = 0;
+  ASSERT_(map.nn_single_search(center, nn, d, id));
+  ASSERT_NEAR_(d, 0.0f, 1e-3f);
+}
+
+// merge_with() appends the live points of another IncrementalPointCloud, with
+// their fields, turned by the relative pose.
+void test_merge_with_other_map()
+{
+  using mp2p_icp::MetricMapMergeCapable;
+
+  const mrpt::poses::CPose3D  sourcePose(10.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  const mrpt::math::TVector3D sourceView(0.0, 1.0, 0.0);
+  mola::IncrementalPointCloud target;
+  target.insertObservation(wallObservation({1.0, 0.0, 0.0}), mrpt::poses::CPose3D::Identity());
+
+  mola::IncrementalPointCloud source;
+  source.insertObservation(wallObservation(sourceView), sourcePose);
+  source.keepOnlyPointsNear({10.0f, 0.0f, 0.0f}, 1.05f);
+  const size_t sourceLive = source.livePointCount();
+  ASSERT_(sourceLive > 0 && sourceLive < WALL_POINTS);
+
+  const mrpt::poses::CPose3D rel(1.0, 2.0, 0.0, 0.2, 0.0, 0.5);
+  static_cast<MetricMapMergeCapable&>(target).merge_with(
+      static_cast<MetricMapMergeCapable&>(source), rel);
+
+  ASSERT_EQUAL_(target.livePointCount(), WALL_POINTS + sourceLive);
+
+  // The merged points are found where the source pose and rel put them, with
+  // the source view vector turned by both:
+  const auto expectedView = rel.rotateVector(sourcePose.rotateVector(sourceView));
+  const auto expectedPt =
+      rel.composePoint(sourcePose.composePoint(mrpt::math::TPoint3D(0.0, 0.0, 0.0)));
+  mrpt::math::TPoint3Df q;
+  q.x = static_cast<float>(expectedPt.x);
+  q.y = static_cast<float>(expectedPt.y);
+  q.z = static_cast<float>(expectedPt.z);
+  mrpt::math::TPoint3Df nn;
+  float                 d  = 0;
+  uint64_t              id = 0;
+  ASSERT_(target.nn_single_search(q, nn, d, id));
+  ASSERT_NEAR_(d, 0.0f, 1e-3f);
+  assertSameVector(storedView(target, id), expectedView);
+
+  // The original target points and their views are unchanged:
+  mrpt::math::TPoint3Df origin;
+  origin.x = 0.0f;
+  origin.y = 0.0f;
+  origin.z = 0.0f;
+  ASSERT_(target.nn_single_search(origin, nn, d, id));
+  ASSERT_NEAR_(d, 0.0f, 1e-3f);
+  assertSameVector(storedView(target, id), {1.0, 0.0, 0.0});
+}
+
 // A corrupted filter mode in a stream must be rejected, not read as a mode that
 // no filter branch recognizes.
 void test_invalid_view_filter_mode_rejected()
@@ -2258,6 +2345,10 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     test_change_coordinates_reference(
         true /*base-class pointer*/, mola::PointIndexType::KDTree, false /*sync index*/);
     test_change_coordinates_reference_overloads();
+    test_merge_capable_frame_change(mola::PointIndexType::VoxelHash, false);
+    test_merge_capable_frame_change(mola::PointIndexType::KDTree, false);
+    test_merge_capable_frame_change(mola::PointIndexType::KDTree, true);
+    test_merge_with_other_map();
     test_view_fields_in_map_frame();
     test_view_fields_in_recycled_slots();
     test_fields_of_all_types_in_recycled_slots();

@@ -27,6 +27,7 @@
 #include <mola_metric_maps/OptionsCapable.h>
 #include <mola_metric_maps/PointIndexType.h>
 #include <mola_metric_maps/ViewDirectionFilter.h>
+#include <mp2p_icp/MetricMapMergeCapable.h>
 #include <mp2p_icp/NearestPointWithCovCapable.h>
 #include <mrpt/config/CLoadableOptions.h>
 #include <mrpt/maps/CGenericPointsMap.h>
@@ -76,6 +77,11 @@ class IncrementalKDTree;
  * - GICP-style matching goes through `mp2p_icp::NearestPointWithCovCapable`
  *   (per-point, plane-regularized covariances), optionally rejecting pairs
  *   by their view directions, see `TCreationOptions::view_direction_filter`.
+ * - frame changes can go through `mp2p_icp::MetricMapMergeCapable`
+ *   (`transform_map_left_multiply()`, the same as `changeCoordinatesReference()`),
+ *   so generic code holding that interface (e.g. map-frame re-leveling) waits
+ *   for background rebuilds and turns the view vectors too; `merge_with()`
+ *   appends the live points of another `IncrementalPointCloud`.
  *
  * ## View-direction fields are kept in the map frame
  * When the inserted clouds carry `view_x/y/z` (unit vectors from each point
@@ -142,6 +148,7 @@ class IncrementalKDTree;
  *       `nn_*` and `insert*` APIs.
  */
 class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
+                              public mp2p_icp::MetricMapMergeCapable,
                               public mp2p_icp::NearestPointWithCovCapable,
                               public mola::OptionsCapable
 {
@@ -244,6 +251,19 @@ class IncrementalPointCloud : public mrpt::maps::CGenericPointsMap,
   void changeCoordinatesReference(const mrpt::poses::CPose3D& b);
   void changeCoordinatesReference(
       const mrpt::maps::CPointsMap& other, const mrpt::poses::CPose3D& b);
+  /** @} */
+
+  /** @name MetricMapMergeCapable API
+   *  @{ */
+  /// Same as changeCoordinatesReference(b): waits for background rebuilds,
+  /// turns the view vectors and rebuilds the index.
+  void transform_map_left_multiply(const mrpt::poses::CPose3D& b) override;
+
+  /// Inserts the live points of \a source (another IncrementalPointCloud),
+  /// transformed by \a otherRelativePose, into this map.
+  void merge_with(
+      const mp2p_icp::MetricMapMergeCapable&     source,
+      const std::optional<mrpt::poses::CPose3D>& otherRelativePose = std::nullopt) override;
   /** @} */
 
   /** @name API of the NearestNeighborsCapable virtual interface
