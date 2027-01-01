@@ -220,8 +220,10 @@ prediction between scans. Two are available:
 **When to use the smoother:** you have more sensors than a LiDAR and an IMU to
 fuse, or you want :ref:`GNSS <mola_ros2_cookbook_gnss>` geo-referencing, the IMU
 biases, or a smoothed trajectory with less tilt. With a LiDAR and an IMU alone,
-the live pose is as accurate with the simple one (over 129 recordings), which
-needs less CPU. Do not use the smoother without IMU readings.
+the live pose is as accurate with the simple one in most places (over 129
+recordings), and it needs less CPU; the smoother is more accurate where the LiDAR
+sees little geometry, such as open fields, above all with fast motion. Do not use
+the smoother without IMU readings.
 
 .. container:: mola-tpl
 
