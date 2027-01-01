@@ -109,6 +109,9 @@ These are the available initial localization methods, that can be used in the la
   This is useful for systems that are not perfectly level, such as hand-held devices, drones, etc.
   since it will remove the apparent tilt of the ground plane.
 
+- ``InitLocalization::Auto`` (default): ``PitchAndRollFromIMU`` if there is an IMU and no map was loaded,
+  and ``FixedPose`` otherwise.
+
 |
 
 ----

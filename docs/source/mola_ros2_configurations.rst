@@ -81,11 +81,12 @@ arguments is in :ref:`the ROS 2 node reference <mola_lo_ros_launch_arguments>`.
 
 - **LO** (LiDAR odometry): only the LiDAR is needed. Scans are de-skewed with a
   constant velocity model.
-- **LIO** (LiDAR-inertial odometry): add ``imu_topic_name:=...`` and
-  ``use_imu_for_lio:=True`` to de-skew scans with the IMU. Prefer it for
-  handheld, legged or fast-rotating platforms. Giving ``imu_topic_name``
-  without ``use_imu_for_lio`` still uses the IMU accelerometer to keep pitch
-  and roll aligned with gravity, but not for de-skew.
+- **LIO** (LiDAR-inertial odometry): add ``imu_topic_name:=...``. Prefer it
+  whenever there is an IMU, above all for handheld, legged or fast-rotating
+  platforms. Since MOLA-LO 3.9.1, that is all it needs: scans are de-skewed
+  with the IMU, and the first pose is leveled with it (leave the robot still for
+  the first second if you can). Older releases also need
+  ``use_imu_for_lio:=True``, which the recipes include.
 
 .. _mola_ros2_cookbook_4_2:
 
@@ -206,9 +207,9 @@ MOLA-LO asks a :ref:`state estimator <mola_sta_est_index>` for the motion
 prediction between scans. Two are available:
 
 - **Simple** (``mola_state_estimation_simple``, the default): a light
-  constant-velocity filter, optionally propagated with the IMU. ``/tf`` and the
-  odometry topic come directly from the LiDAR odometry. Use it unless you need
-  the smoother.
+  constant-velocity filter, propagated with the IMU if there is one. ``/tf`` and
+  the odometry topic come directly from the LiDAR odometry. Use it unless you
+  need the smoother.
 - **Smoother** (``mola_state_estimation_smoother``, ``use_state_estimator:=True``):
   a sliding-window factor graph that fuses LiDAR odometry with IMU, wheel or
   visual odometry and GNSS. ``/tf`` and the odometry topic then come from the
@@ -217,7 +218,12 @@ prediction between scans. Two are available:
   package (``ros-$ROS_DISTRO-mola-state-estimation-smoother``).
 
 **When to use the smoother:** you have more sensors than a LiDAR and an IMU to
-fuse, or you want :ref:`GNSS <mola_ros2_cookbook_gnss>` geo-referencing.
+fuse, or you want :ref:`GNSS <mola_ros2_cookbook_gnss>` geo-referencing, the IMU
+biases, or a smoothed trajectory with less tilt. With a LiDAR and an IMU alone,
+the live pose is as accurate with the simple one in most places (over 129
+recordings), and it needs less CPU; the smoother is more accurate where the LiDAR
+sees little geometry, such as open fields, above all with fast motion. Do not use
+the smoother without IMU readings.
 
 .. container:: mola-tpl
 
@@ -1005,10 +1011,11 @@ variable read by both offline wrappers (``mola-lo-gui-rosbag2`` and
    * - IMU topic
      - ``imu_topic_name:=`` (default ``imu``)
      - ``MOLA_IMU_TOPIC``
-   * - LIO (IMU de-skew)
+   * - LIO (IMU de-skew), automatic if there is an IMU since MOLA-LO 3.9.1
      - ``use_imu_for_lio:=True``
      - ``MOLA_DESKEW_METHOD=MotionCompensationMethod::IMU``
-   * - Initial pitch and roll from the IMU (sensor still at start)
+   * - Initial pitch and roll from the IMU (sensor still at start), automatic if
+       there is an IMU since MOLA-LO 3.9.1
      - ``initial_localization_method:=InitLocalization::PitchAndRollFromIMU``
      - ``MOLA_LO_INITIAL_LOCALIZATION_METHOD=InitLocalization::PitchAndRollFromIMU``
    * - Smoother state estimator
